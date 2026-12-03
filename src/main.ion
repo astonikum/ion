@@ -1,0 +1,13 @@
+mut i32 pass(move mut i32 value) {
+    return move value
+}
+
+i32 main() {
+    mut i32 value = 40
+    auto copy = value
+    if (copy) {
+        value = pass(move value)
+    }
+    value = value + 2
+    return value
+}

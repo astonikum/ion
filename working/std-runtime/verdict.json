@@ -1,0 +1,188 @@
+{
+  "verdict": "inconclusive, not enough was actually judged",
+  "verdict_key": "inconclusive",
+  "reason": "coverage 0.00 is below the floor 0.60, too little was judged to conclude anything",
+  "risk_index": 0.0,
+  "coverage": 0.0,
+  "confidence": 0.0,
+  "routing": "escalate",
+  "state_hash": "d0fc12afc2947268",
+  "backend": "offline",
+  "stub": false,
+  "coefficients": {
+    "rollback_untested": 0.24,
+    "one_way_door": 0.2,
+    "evidence_thin": 0.16,
+    "deadline_without_slack": 0.12,
+    "no_named_owner": 0.1,
+    "monitoring_blind": 0.08,
+    "external_dependency": 0.06,
+    "failed_precedent": 0.04
+  },
+  "thresholds": {
+    "coverage_floor": 0.6,
+    "agreement_coverage_floor": 0.8,
+    "act_at": 0.75,
+    "review_below": 0.5,
+    "would_not_band": 0.6,
+    "guardrails_band": 0.35
+  },
+  "answers": {
+    "rollback_untested": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "one_way_door": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "evidence_thin": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "deadline_without_slack": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "no_named_owner": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "monitoring_blind": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "external_dependency": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "failed_precedent": {
+      "kind": "noul",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "dominant_domain": {
+      "kind": "choice",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "severity_of_dominant_risk": {
+      "kind": "score",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "evidence_quality": {
+      "kind": "score",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    }
+  },
+  "abstained": [
+    "deadline_without_slack",
+    "dominant_domain",
+    "evidence_quality",
+    "evidence_thin",
+    "external_dependency",
+    "failed_precedent",
+    "monitoring_blind",
+    "no_named_owner",
+    "one_way_door",
+    "rollback_untested",
+    "severity_of_dominant_risk"
+  ],
+  "context": {
+    "dominant_domain": {
+      "kind": "choice",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "severity_of_dominant_risk": {
+      "kind": "score",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    },
+    "evidence_quality": {
+      "kind": "score",
+      "value": null,
+      "probabilities": {},
+      "confidence": 0.0,
+      "abstain": true,
+      "backend": "offline",
+      "note": "offline mode, no judgment service",
+      "stub": false
+    }
+  },
+  "notes": []
+}

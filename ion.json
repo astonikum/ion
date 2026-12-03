@@ -1,0 +1,11 @@
+{
+  "name": "ion-example",
+  "entry": "src/main.ion",
+  "profiles": {
+    "debug": { "optimization": 0 },
+    "release": { "optimization": 2 }
+  },
+  "tasks": {
+    "run": ["task.build", "task.execute"]
+  }
+}
