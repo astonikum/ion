@@ -1,0 +1,64 @@
+name: Compiler release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            asset: ion-linux-x86_64
+          - os: windows-2022
+            asset: ion-windows-x86_64.exe
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyinstaller==6.14.2
+      - name: Package compiler with runtime and cache fingerprint inputs
+        run: |
+          printf 'from ion_cli import main\nraise SystemExit(main())\n' > release_entry.py
+          python -m PyInstaller --onefile --name ion --add-data 'ion.py:.' --add-data 'ion_packages.py:.' --add-data 'ion_std/__init__.py:ion_std' --collect-data ion_std release_entry.py
+          mv dist/ion$([[ "$RUNNER_OS" == Windows ]] && echo .exe) dist/${{ matrix.asset }}
+      - name: Compile and run with the packaged CLI
+        run: |
+          compiler="$PWD/dist/${{ matrix.asset }}"
+          mkdir -p smoke/src && cd smoke
+          echo '{"name":"smoke","entry":"src/main.ion"}' > ion.json
+          printf 'import std.io\ni32 main() { io.println("ready") return 0 }\n' > src/main.ion
+          "$compiler" run > output.txt
+          tr -d '\r' < output.txt | grep -Fx ready
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset }}
+          path: dist/${{ matrix.asset }}
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Publish binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Building ION programs requires a 64-bit Clang or Zig toolchain on PATH.'
+          fi
