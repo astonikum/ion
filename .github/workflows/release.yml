@@ -1,6 +1,7 @@
 name: Compiler release
 on:
   push:
+    branches: [main]
     tags: ['v*']
 
 permissions:
@@ -30,20 +31,27 @@ jobs:
           printf 'from ion_cli import main\nraise SystemExit(main())\n' > release_entry.py
           python -m PyInstaller --onefile --name ion --add-data 'ion.py:.' --add-data 'ion_packages.py:.' --add-data 'ion_std/__init__.py:ion_std' --collect-data ion_std release_entry.py
           mv dist/ion$([[ "$RUNNER_OS" == Windows ]] && echo .exe) dist/${{ matrix.asset }}
+      - name: Install native test toolchain
+        run: |
+          python -m pip install ziglang==0.14.1
+          python -c "import os,pathlib,ziglang; print(pathlib.Path(ziglang.__file__).parent, file=open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8'))"
       - name: Compile and run with the packaged CLI
         run: |
           compiler="$PWD/dist/${{ matrix.asset }}"
           mkdir -p smoke/src && cd smoke
           echo '{"name":"smoke","entry":"src/main.ion"}' > ion.json
-          printf 'import std.io\ni32 main() { io.println("ready") return 0 }\n' > src/main.ion
+          printf 'import std.io\ni32 main() { io.println("ready"); return 0 }\n' > src/main.ion
           "$compiler" run > output.txt
           tr -d '\r' < output.txt | grep -Fx ready
+      - name: Build verified self-hosted compiler and native SDK
+        run: python -m bootstrap.build "dist/${{ matrix.asset }}-bootstrap"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
-          path: dist/${{ matrix.asset }}
+          path: dist/*
 
   release:
+    if: startsWith(github.ref, 'refs/tags/')
     needs: build
     runs-on: ubuntu-latest
     permissions:

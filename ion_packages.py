@@ -232,14 +232,19 @@ def build_packages(config, cc, flags, target, binary, cache):
                 archives.append(archive)
             else:
                 runtime = Path(ion_std.__file__).with_name('runtime.c')
-                key = hashlib.sha256(runtime.read_bytes() + json.dumps(identity).encode()).hexdigest()
+                sources = [runtime, *sorted(runtime.parent.glob('*.inc'))]
+                digest = hashlib.sha256(json.dumps(identity).encode())
+                for part in sources:
+                    digest.update(part.name.encode())
+                    digest.update(part.read_bytes())
+                key = digest.hexdigest()
                 support = cache / (key + '.runtime.obj')
                 if not support.exists():
                     staged = temp / 'runtime.obj'
                     subprocess.run([*cc, *flags, '-c', str(runtime), '-o', str(staged)], check=True)
                     os.replace(staged, support)
                 subprocess.run([*cc, *flags, *map(str, objects), *map(str, reversed(archives)),
-                                str(support), *([] if 'windows' in target else ['-lm']), '-o', str(output)], check=True)
+                                str(support), *(['-lshell32'] if 'windows' in target or 'mingw' in target else ['-lm']), '-o', str(output)], check=True)
         if packages[-1].kind == 'lib':
             shutil.copyfile(archives[-1], output)
         os.replace(output, binary)

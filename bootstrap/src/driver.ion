@@ -1,0 +1,79 @@
+import std.io
+import std.str
+import std.fs
+import std.process
+import std.list
+import lexer
+import modules
+
+result<i32> scan(string source) {
+    mut u64 i = 0
+    mut u64 line = 1
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        if (!lexer.trivia(word)) {
+            io.print(line)
+            io.print(" ")
+            io.println(word)
+        }
+        while (i < end) {
+            if (str.byte_at(source, i) == 10) { line++ }
+            i++
+        }
+    }
+    io.print(line)
+    io.println(" <end>")
+    return ok(0)
+}
+
+
+public result<i32> run_cli() {
+    strings args = process.args()
+    if (list.len(args) < 3) { return error("usage: ion-bootstrap tokens|compile SOURCE") }
+    string mode = try list.get(args, 1)
+    string path = try list.get(args, 2)
+    string source = try fs.read_text(path)
+    if (mode == "tokens") { return scan(source) }
+    if (mode == "compile") {
+        string code = try modules.translate(path, source)
+        io.print(code)
+        return ok(0)
+    }
+    if (mode == "build" || mode == "llvm" || mode == "bootstrap") {
+        if (list.len(args) < 5) { return error("expected SOURCE OUTPUT SDK [CXX ...]") }
+        string output = try list.get(args, 3)
+        string sdk = try list.get(args, 4)
+        string code = try modules.translate(path, source)
+        string tmp = try fs.temp_text(code)
+        strings cmd = list.new()
+        mut u64 j = 5
+        while (j < list.len(args)) {
+            string arg = try list.get(args, j)
+            list.push(cmd, arg)
+            j++
+        }
+        if (list.len(cmd) == 0) { list.push(cmd, "clang++") }
+        list.push(cmd, "-std=c++17")
+        list.push(cmd, "-I")
+        list.push(cmd, sdk)
+        if (mode == "bootstrap") { list.push(cmd, "-DION_COMPILER") }
+        if (mode == "llvm") {
+            list.push(cmd, "-S")
+            list.push(cmd, "-emit-llvm")
+        }
+        list.push(cmd, "-x")
+        list.push(cmd, "c++")
+        list.push(cmd, "-")
+        if (mode != "llvm") {
+            list.push(cmd, "-x")
+            list.push(cmd, "none")
+            list.push(cmd, sdk + "/runtime.o")
+            if (process.windows()) { list.push(cmd, "-lshell32") }
+        }
+        list.push(cmd, "-o")
+        list.push(cmd, output)
+        return process.run_input(cmd, tmp)
+    }
+    return error("unknown command")
+}

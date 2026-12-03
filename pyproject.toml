@@ -15,4 +15,4 @@ packages = ["ion_std"]
 py-modules = ["ion", "ion_cli", "ion_packages"]
 
 [tool.setuptools.package-data]
-ion_std = ["runtime.c"]
+ion_std = ["runtime.c", "*.inc"]

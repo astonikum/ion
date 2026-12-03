@@ -18,7 +18,7 @@ class Error(ValueError):
 NUMERIC = {f'{prefix}{bits}' for prefix in 'iu' for bits in (8, 16, 32, 64)} | {'f32', 'f64'}
 NUMBER = r'[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?:[iuf][0-9]+)?'
 TOKEN = re.compile(r'"(?:[^"\\\r\n]|\\[^\r\n])*"|\s+|//[^\n]*|/\*[\s\S]*?\*/|[A-Za-z_]\w*|' + NUMBER + r'|\.\.|\+\+|--|\+=|-=|==|!=|<=|>=|&&|\|\||.', re.ASCII)
-KEYWORDS = NUMERIC | set('string result try mut move auto if else return void bool true false while for foreach in switch case default break continue public export import as use'.split())
+KEYWORDS = NUMERIC | set('string strings result try mut move auto if else return void bool true false while for foreach in switch case default break continue public export import as use'.split())
 
 
 class Parser:
@@ -139,7 +139,7 @@ class Parser:
             inner = 'void' if self.take('void') else self.typed().kind
             self.need('>')
             return Type(f'result<{inner}>', mutable)
-        if kind not in NUMERIC and kind not in ('bool', 'string'):
+        if kind not in NUMERIC and kind not in ('bool', 'string', 'strings'):
             self.error('expected type')
         self.pos += 1
         return Type(kind, mutable)
@@ -162,7 +162,7 @@ class Type:
             return '{ptr, ptr' + payload + '}'
         if self.kind == 'error':
             return '{ptr, ptr}'
-        return {'string': 'ptr', 'bool': 'i32', 'f32': 'float', 'f64': 'double'}.get(self.kind, 'i' + self.kind[1:])
+        return {'string': 'ptr', 'strings': 'ptr', 'bool': 'i32', 'f32': 'float', 'f64': 'double'}.get(self.kind, 'i' + self.kind[1:])
 
     @property
     def inner(self):
@@ -172,7 +172,7 @@ class Type:
     def refs(self):
         if self.inner is not None:
             return 2 + Type(self.inner).refs
-        return {'string': 1, 'error': 2}.get(self.kind, 0)
+        return {'string': 1, 'strings': 1, 'error': 2}.get(self.kind, 0)
 
     @property
     def size(self):
@@ -504,23 +504,29 @@ class Compiler(Parser):
     def std_call(self, symbol):
         _, module, name = symbol.split('.')
         args = self.arguments()
-        arity = 0 if name == 'read_line' else 2 if name in ('write_text', 'min', 'max') else 1
+        if symbol in ion_std.NATIVE_CALLS:
+            native, params, result = ion_std.NATIVE_CALLS[symbol]
+            if len(args) != len(params):
+                self.error(f'{symbol} expects {len(params)} arguments')
+            operands = []
+            for v, kind in zip(args, params):
+                self.compatible(Type(kind), v)
+                operands.append(f'{Type(kind).scalar} {v.ir}')
+            typ = Type(result) if result else None
+            if typ and typ.inner:
+                slot = self.stack(typ.scalar)
+                operands.insert(0, f'ptr {slot}')
+            direct = typ and not typ.inner
+            call = f'call {typ.scalar if direct else "void"} @{native}({", ".join(operands)})'
+            if direct:
+                return Value(self.temp(call), typ)
+            self.emit(call)
+            if typ:
+                return Value(self.temp(f'load {typ.scalar}, ptr {slot}'), typ)
+            return Value('', None)
+        arity = 2 if name in ('min', 'max') else 1
         if len(args) != arity or any(v.type.count is not None for v in args):
             self.error(f'{symbol} expects {arity} scalar arguments')
-        if module in ('fs', 'str') or name == 'read_line':
-            for v in args:
-                self.compatible(Type('string'), v)
-            if name == 'len':
-                return Value(self.temp(f'call i64 @ion_len(ptr {args[0].ir})'), Type('u64'))
-            writing = name == 'write_text'
-            typ = Type('result<void>' if writing else 'result<string>')
-            slot = self.stack(typ.scalar)
-            if writing:
-                self.emit(f'call void @ion_write(ptr {slot}, ptr {args[0].ir}, ptr {args[1].ir})')
-            else:
-                path = args[0].ir if args else 'null'
-                self.emit(f'call void @ion_read(ptr {slot}, ptr {path})')
-            return Value(self.temp(f'load {typ.scalar}, ptr {slot}'), typ)
         v = args[0]
         typ = Type(v.type.kind)
         t, value = typ.scalar, v.ir
@@ -903,7 +909,7 @@ class Compiler(Parser):
         self.scopes.append({})
         head, body, step, end = (self.fresh() for _ in range(4))
         if mode == 'for':
-            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'result'}:
+            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'strings', 'result'}:
                 self.declaration()
             elif self.word != ';':
                 self.action()
@@ -1087,7 +1093,7 @@ class Compiler(Parser):
             self.emit('ret void')
             self.current = None
         else:
-            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'result'}:
+            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'strings', 'result'}:
                 self.declaration()
             else:
                 self.action()
@@ -1141,7 +1147,9 @@ class Compiler(Parser):
             args = ', '.join(['ptr'] * (len(params) + int(result is not None)))
             self.lines.append(f'declare void @ion.{symbol}({args})')
         if self.has_main and executable:
-            self.lines.extend(['define i32 @main() {', '  %out = alloca ptr',
+            self.lines.extend(['define i32 @main(i32 %argc, ptr %argv) {',
+                               *(['  call void @ion_init_args(i32 %argc, ptr %argv)'] if self.resolve_call else []),
+                               '  %out = alloca ptr',
                                f'  call void @ion.{prefix}main(ptr %out)', '  %p = load ptr, ptr %out',
                                '  %v = load i32, ptr %p', '  call void @free(ptr %p)',
                                '  ret i32 %v', '}'])

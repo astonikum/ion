@@ -1,0 +1,69 @@
+import lexer
+import emitter
+import std.str
+import std.fs
+import std.list
+
+result<string> directory(string path) {
+    mut u64 i = str.byte_len(path)
+    while (i > 0) {
+        i--
+        i32 c = str.byte_at(path, i)
+        if (c == 47 || c == 92) { return str.slice(path, 0, i + 1) }
+    }
+    return ok("")
+}
+
+result<bool> contains(strings names, string name) {
+    mut u64 i = 0
+    while (i < list.len(names)) {
+        string entry = try list.get(names, i)
+        if (entry == name) { return ok(true) }
+        i++
+    }
+    return ok(false)
+}
+
+result<string> visit(string source, string dir, strings active, strings done) {
+    strings output = list.new()
+    mut u64 i = 0
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        i = end
+        if (lexer.trivia(word) || word == ";") { continue }
+        if (word != "import") { break }
+        while (str.byte_at(source, i) == 32 || str.byte_at(source, i) == 9) { i++ }
+        if (!lexer.letter(str.byte_at(source, i))) { return error("expected module name") }
+        u64 last = lexer.end_of_token(source, i)
+        string name = try str.slice(source, i, last)
+        i = last
+        if (name == "std" && str.byte_at(source, i) == 46) {
+            u64 module_end = lexer.end_of_token(source, i + 1); i = module_end
+            continue
+        }
+        bool cycle = try contains(active, name)
+        if (cycle) { return error("cyclic import: " + name) }
+        bool loaded = try contains(done, name)
+        if (!loaded) {
+            list.push(active, name)
+            string child = try fs.read_text(dir + name + ".ion")
+            string deps = try visit(child, dir, active, done)
+            list.push(output, deps)
+            list.push(output, "namespace ion_" + name + " {")
+            string unit = try emitter.translate(child)
+            list.push(output, unit)
+            list.push(output, "}")
+            list.push(done, name)
+            string removed = try list.pop(active)
+        }
+    }
+    return ok(list.join(output, "\n"))
+}
+
+public result<string> translate(string path, string source) {
+    string dir = try directory(path)
+    string deps = try visit(source, dir, list.new(), list.new())
+    string unit = try emitter.translate(source)
+    return ok("#include \"ion_bootstrap.hpp\"\n" + deps + "\n" + unit)
+}

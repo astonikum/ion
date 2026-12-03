@@ -1,0 +1,90 @@
+import lexer
+import literals
+import std.list
+import std.str
+
+bool ends_statement(string token) {
+    if (token == "}" || token == "{") { return false }
+    i32 c = str.byte_at(token, 0)
+    return lexer.letter(c) || lexer.digit(c) || c == 34 || token == ")" || token == "++" || token == "--"
+}
+
+result<string> spelling(string token) {
+    if (token == "public" || token == "mut" || token == "try") { return ok("") }
+    if (token == "if" || token == "else" || token == "while" || token == "return" ||
+        token == "true" || token == "false" || token == "bool" || token == "void" ||
+        token == "continue" || token == "break") { return ok(token) }
+    if (token == ".") { return ok("::") }
+    i32 c = str.byte_at(token, 0)
+    if (lexer.letter(c)) { return ok("ion_" + token) }
+    if (lexer.digit(c)) { return literals.number(token, false) }
+    if (c == 34 && str.byte_len(token) > 1) { return literals.quoted(token) }
+    if (token == "+" || token == "-" || token == "*" || token == "/" || token == "%" ||
+        token == "(" || token == ")" || token == "{" || token == "}" || token == "," ||
+        token == ";" || token == "=" || token == "<" || token == ">" || token == "<=" ||
+        token == ">=" || token == "==" || token == "!=" || token == "++" || token == "--" ||
+        token == "&&" || token == "||" || token == "!" || token == "+=" || token == "-=") {
+        return ok(token)
+    }
+    return error("unsupported token: " + token)
+}
+
+public result<string> translate(string source) {
+    strings out = list.new()
+    strings declarations = list.new()
+    mut i32 depth = 0
+    mut u64 i = 0
+    mut string prev = ""
+    mut bool newline = false
+    mut bool importing = false
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        if (lexer.trivia(word)) {
+            while (i < end) {
+                if (str.byte_at(source, i) == 10) { newline = true; importing = false }
+                i++
+            }
+            continue
+        }
+        i = end
+        if (word == "import") { importing = true; continue }
+        if (importing) {
+            if (word == ";") { importing = false }
+            continue
+        }
+        if ((newline || word == "}") && ends_statement(prev) && word != "{" && word != ";") {
+            list.push(out, ";")
+        }
+        mut string code = try spelling(word)
+        if (word == "-" && (!ends_statement(prev) || prev == "return")) {
+            mut u64 next = i
+            while (str.byte_at(source, next) == 32 || str.byte_at(source, next) == 9) { next++ }
+            if (lexer.digit(str.byte_at(source, next))) {
+                u64 last = lexer.end_of_token(source, next)
+                string number = try str.slice(source, next, last)
+                code = try literals.number(number, true)
+                i = last
+            }
+        }
+        if (depth == 0 && word != "{") { list.push(declarations, code) }
+        if (word == "{") {
+            if (depth == 0) {
+                if (prev != ")") { return error("expected a function definition") }
+                list.push(declarations, ";")
+            }
+            depth++
+        }
+        if (word == "}") {
+            depth--
+            if (depth < 0) { return error("unexpected closing brace") }
+        }
+        list.push(out, code)
+        if (word == "}" || word == ";" || newline) { list.push(out, "\n") }
+        prev = word
+        if (word == "-" && i > end) { prev = "0" }
+        newline = false
+    }
+    if (depth != 0) { return error("unterminated function") }
+    return ok(list.join(declarations, " ") + "\n" + list.join(out, " "))
+}
