@@ -28,6 +28,7 @@ def build(work):
     seed, = (work / 'build').rglob('ion-bootstrap' + SUFFIX)
     sdk = work / 'sdk'
     sdk.mkdir()
+    shutil.copytree(BOOT / 'sdk', sdk / 'sdk')
     shutil.copyfile(BOOT / 'ion_bootstrap.hpp', sdk / 'ion_bootstrap.hpp')
     subprocess.run([*cc, '-c', str(ROOT / 'ion_std/runtime.c'), '-o', str(sdk / 'runtime.o')], check=True)
     source = work / 'src/driver.ion'

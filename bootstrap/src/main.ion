@@ -1,6 +1,8 @@
 import std.io
 public export lexer
 public export literals
+public export branches
+public export arrays
 public export emitter
 public export modules
 export driver

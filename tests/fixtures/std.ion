@@ -1,0 +1,57 @@
+import std.io
+import std.fs
+import std.math
+import std.str
+
+result<void> copy_line(string path) {
+    string line = try io.read_line()
+    try fs.write_text(path, line + "\u0000!")
+    return ok()
+}
+
+result<i32> missing() {
+    string unused = try fs.read_text("absent.txt")
+    return ok(1)
+}
+
+result<i32> run() {
+    switch(missing()) {
+        case error(err): if(err.code != "not_found") { return error(err) }
+        case ok(v): return error("test", "Expected a missing file")
+    }
+    try copy_line("текст.txt")
+    string original = try fs.read_text("текст.txt")
+    mut string changed = original
+    changed = changed + "🌍"
+    io.println(str.len(changed))
+    mut string items[2] = {changed, original}
+    mut i32 i = 0
+    while(i < 1000) {
+        items[1] = items[0] + "!"
+        i++
+    }
+    if(items[1] != changed + "!") { return error("array copy failed") }
+    io.println(changed > original)
+    io.println(changed == "е́🌍\u0000!🌍")
+    io.println(math.max(2u8, 7u8))
+    io.println(math.min(1.5, 2.5))
+    io.println(math.sqrt(9.0) + math.floor(1.9) + math.ceil(0.1))
+    io.println(math.abs(-7i16))
+    switch(io.read_line()) {
+        case ok(empty): io.println(str.len(empty))
+        case error(err): return error(err)
+    }
+    switch(io.read_line()) {
+        case error(err): io.println(err.code)
+        case ok(unexpected): return error("unexpected input")
+    }
+    return ok(0)
+}
+
+i32 main() {
+    switch(run()) {
+        case ok(code): return code
+        case error(err): io.println(err.message)
+                         return 1
+    }
+}

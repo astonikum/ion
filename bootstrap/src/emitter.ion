@@ -1,3 +1,5 @@
+import arrays
+import branches
 import lexer
 import literals
 import std.list
@@ -6,14 +8,20 @@ import std.str
 bool ends_statement(string token) {
     if (token == "}" || token == "{") { return false }
     i32 c = str.byte_at(token, 0)
-    return lexer.letter(c) || lexer.digit(c) || c == 34 || token == ")" || token == "++" || token == "--"
+    return lexer.letter(c) || lexer.digit(c) || c == 34 || token == ")" || token == "++" || token == "--" || token == "]"
 }
 
 result<string> spelling(string token) {
-    if (token == "public" || token == "mut" || token == "try") { return ok("") }
+    if (token == "public" || token == "mut") { return ok("") }
     if (token == "if" || token == "else" || token == "while" || token == "return" ||
         token == "true" || token == "false" || token == "bool" || token == "void" ||
         token == "continue" || token == "break") { return ok(token) }
+    if (token == "[") { return ok(".at(") }
+    if (token == "]") { return ok(")") }
+    if (token == "auto") { return ok("auto") }
+    if (token == "try") { return ok("~") }
+    if (token == "switch" || token == "case" || token == "default") { return ok(token) }
+    if (token == ":") { return ok(": {") }
     if (token == ".") { return ok("::") }
     i32 c = str.byte_at(token, 0)
     if (lexer.letter(c)) { return ok("ion_" + token) }
@@ -32,11 +40,17 @@ result<string> spelling(string token) {
 public result<string> translate(string source) {
     strings out = list.new()
     strings declarations = list.new()
+    strings blocks = list.new()
     mut i32 depth = 0
+    mut i32 switch_parens = 0
+    mut bool switch_block = false
+    mut bool params = false
+    mut bool returns_result = false
     mut u64 i = 0
     mut string prev = ""
     mut bool newline = false
     mut bool importing = false
+    mut bool aggregate = false
     while (i < str.byte_len(source)) {
         u64 end = lexer.end_of_token(source, i)
         string word = try str.slice(source, i, end)
@@ -53,7 +67,7 @@ public result<string> translate(string source) {
             if (word == ";") { importing = false }
             continue
         }
-        if ((newline || word == "}") && ends_statement(prev) && word != "{" && word != ";") {
+        if (!aggregate && (newline || word == "}") && ends_statement(prev) && word != "{" && word != ";") {
             list.push(out, ";")
         }
         mut string code = try spelling(word)
@@ -67,17 +81,77 @@ public result<string> translate(string source) {
                 i = last
             }
         }
-        if (depth == 0 && word != "{") { list.push(declarations, code) }
+        if (depth > 0 && arrays.scalar_type(word)) {
+            u64 after = try arrays.declaration(source, i, word, out)
+            if (after > i) { code = ""; i = after }
+        }
+        if (depth == 0 && word != "{") {
+            list.push(declarations, code)
+            if (word == "(") { params = true }
+            if (word == "result" && !params) { returns_result = true }
+        }
+        if (word == "try" && !returns_result) { return error("try requires a result-returning function") }
+        if (word == "(" && (prev == "switch" || switch_parens > 0)) {
+            switch_parens++
+            if (prev == "switch") { code = "(auto choice =" }
+        }
+        if (word == ")" && switch_parens > 0) {
+            switch_parens--
+            if (switch_parens == 0) { code = "; ion_selector(choice))"; switch_block = true }
+        }
+        if (word == ".") {
+            u64 next = try branches.next_word(source, i)
+            if (next < str.byte_len(source)) {
+                u64 last = lexer.end_of_token(source, next)
+                string field = try str.slice(source, next, last)
+                if (field == "code" || field == "message") { code = "." }
+            }
+        }
+        if (word == "case" || word == "default") {
+            string block = try list.pop(blocks)
+            if (block != "switch" && block != "arm" && block != "ok_arm" && block != "error_arm" && block != "both") { return error("case outside switch") }
+            if (block != "switch") { list.push(out, "break; }") }
+            mut string arm = "arm"
+            if (word == "case") {
+                u64 after = try branches.result_case(source, i, out)
+                if (after != i) {
+                    arm = "error_arm"
+                    u64 tag = try branches.next_word(source, i)
+                    if (str.byte_at(source, tag) == 111) { arm = "ok_arm" }
+                    if (block == arm || block == "both") { return error("duplicate result case") }
+                    if (block == "arm") { return error("mixed result and integral cases") }
+                    if (block != "switch") { arm = "both" }
+                    code = ""
+                    i = after
+                }
+            }
+            if (arm == "arm" && block != "arm" && block != "switch") { return error("mixed switch cases") }
+            list.push(blocks, arm)
+        }
         if (word == "{") {
             if (depth == 0) {
                 if (prev != ")") { return error("expected a function definition") }
                 list.push(declarations, ";")
+                if (returns_result) { code = "try {" }
             }
+            if (prev == "=") { list.push(blocks, "array"); aggregate = true }
+            else if (switch_block) { list.push(blocks, "switch"); switch_block = false }
+            else { list.push(blocks, "block") }
             depth++
         }
         if (word == "}") {
             depth--
             if (depth < 0) { return error("unexpected closing brace") }
+            string block = try list.pop(blocks)
+            if (block == "arm") { list.push(out, "break; }") }
+            if (block == "ok_arm" || block == "error_arm") { return error("missing result case") }
+            if (block == "both") { list.push(out, "break; } default: std::abort();") }
+            if (block == "array") { aggregate = false; code = "};" }
+            if (depth == 0) {
+                if (returns_result) { code = "} catch (const ion_failure& failure) { return failure; }" }
+                params = false
+                returns_result = false
+            }
         }
         list.push(out, code)
         if (word == "}" || word == ";" || newline) { list.push(out, "\n") }

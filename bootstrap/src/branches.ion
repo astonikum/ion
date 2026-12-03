@@ -1,0 +1,45 @@
+import lexer
+import std.list
+import std.str
+
+public result<u64> next_word(string source, u64 start) {
+    mut u64 i = start
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        if (!lexer.trivia(word)) { break }
+        i = end
+    }
+    return ok(i)
+}
+
+// Returns the byte after a result pattern, or start for an integral case.
+public result<u64> result_case(string source, u64 start, strings out) {
+    u64 tag = try next_word(source, start)
+    if (tag == str.byte_len(source)) { return error("expected case pattern") }
+    u64 end = lexer.end_of_token(source, tag)
+    string kind = try str.slice(source, tag, end)
+    if (kind != "ok" && kind != "error") { return ok(start) }
+    u64 paren = try next_word(source, end)
+    if (str.byte_at(source, paren) != 40) { return error("expected ( in result case") }
+    u64 binding = try next_word(source, paren + 1)
+    mut u64 close = binding
+    mut string name = ""
+    if (lexer.letter(str.byte_at(source, binding))) {
+        u64 after = lexer.end_of_token(source, binding)
+        name = try str.slice(source, binding, after)
+        close = try next_word(source, after)
+    }
+    if (str.byte_at(source, close) != 41) { return error("expected ) in result case") }
+    u64 colon = try next_word(source, close + 1)
+    if (str.byte_at(source, colon) != 58) { return error("expected : in result case") }
+    if (kind == "ok") {
+        list.push(out, "case 1: {")
+        if (name != "") { list.push(out, "auto ion_" + name + " = ~choice;") }
+    }
+    else {
+        if (name == "") { return error("expected an error binding") }
+        list.push(out, "case 0: { auto ion_" + name + " = choice.error();")
+    }
+    return ok(colon + 1)
+}

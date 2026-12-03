@@ -54,8 +54,9 @@ def task_plan(task, tasks, parents=()):
 
 
 def local_path(*parts):
-    path = Path.cwd().joinpath(*parts)
-    if path.resolve() != path:
+    root = Path.cwd()
+    path = root.joinpath(*parts)
+    if path.resolve() != root.resolve().joinpath(*parts):
         raise Error(f'refusing redirected project path: {path}')
     return path
 

@@ -1,0 +1,30 @@
+import branches
+import lexer
+import std.list
+import std.str
+
+public bool scalar_type(string word) {
+    return word == "string" || word == "strings" || word == "bool" ||
+        word == "i8" || word == "i16" || word == "i32" || word == "i64" ||
+        word == "u8" || word == "u16" || word == "u32" || word == "u64" ||
+        word == "f32" || word == "f64"
+}
+
+public result<u64> declaration(string source, u64 offset, string kind, strings out) {
+    u64 name = try branches.next_word(source, offset)
+    if (!lexer.letter(str.byte_at(source, name))) { return ok(offset) }
+    u64 last = lexer.end_of_token(source, name)
+    u64 bracket = try branches.next_word(source, last)
+    if (str.byte_at(source, bracket) != 91) { return ok(offset) }
+    u64 first = try branches.next_word(source, bracket + 1)
+    if (!lexer.digit(str.byte_at(source, first))) { return error("expected fixed array length") }
+    u64 end = lexer.end_of_token(source, first)
+    u64 close = try branches.next_word(source, end)
+    if (str.byte_at(source, close) != 93) { return error("expected ]") }
+    string count = try str.slice(source, first, end)
+    string var = try str.slice(source, name, last)
+    mut string typ = "ion_" + kind
+    if (kind == "bool") { typ = "bool" }
+    list.push(out, "std::array<" + typ + "," + count + "> ion_" + var)
+    return ok(close + 1)
+}

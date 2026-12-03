@@ -42,6 +42,10 @@ i32 times_six(i32 n) { return n * 006i32 }
             exe = work / ('sample' + SUFFIX)
             subprocess.run([stage2, 'build', sample, exe, sdk, *cxx], check=True)
             self.assertEqual(subprocess.run([exe]).returncode, 42)
+            fixture = Path(__file__).parent / 'tests/fixtures/std.ion'
+            subprocess.run([stage2, 'build', fixture, exe, sdk, *cxx], check=True)
+            out = subprocess.check_output([exe], cwd=work, input='е́🌍\r\n\n'.encode())
+            self.assertEqual(out.splitlines(), [b'6', b'true', b'true', b'7', b'1.5', b'5', b'7', b'0', b'eof'])
             sample.write_text('i32 main() { return 1u9 }')
             for compiler in (seed, stage1, stage2):
                 run = subprocess.run([compiler, 'compile', sample], capture_output=True)
