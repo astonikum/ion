@@ -1,4 +1,6 @@
+import interface
 import lexer
+import branches
 import emitter
 import std.str
 import std.fs
@@ -24,36 +26,51 @@ result<bool> contains(strings names, string name) {
     return ok(false)
 }
 
-result<string> visit(string source, string dir, strings active, strings done) {
+result<string> visit(string source, string dir, strings active, strings done, strings bindings) {
     strings output = list.new()
     mut u64 i = 0
     while (i < str.byte_len(source)) {
         u64 end = lexer.end_of_token(source, i)
-        string word = try str.slice(source, i, end)
+        mut string word = try str.slice(source, i, end)
         i = end
         if (lexer.trivia(word) || word == ";") { continue }
-        if (word != "import") { break }
+        if (word == "public") {
+            u64 at = try branches.next_word(source, i)
+            if (at == str.byte_len(source)) { return error("expected public declaration") }
+            u64 last = lexer.end_of_token(source, at)
+            word = try str.slice(source, at, last)
+            i = last
+        }
+        if (word != "import" && word != "export") { break }
         while (str.byte_at(source, i) == 32 || str.byte_at(source, i) == 9) { i++ }
         if (!lexer.letter(str.byte_at(source, i))) { return error("expected module name") }
         u64 last = lexer.end_of_token(source, i)
         string name = try str.slice(source, i, last)
         i = last
         if (name == "std" && str.byte_at(source, i) == 46) {
-            u64 module_end = lexer.end_of_token(source, i + 1); i = module_end
+            u64 module_end = lexer.end_of_token(source, i + 1)
+            string target = try str.slice(source, i + 1, module_end)
+            i = try interface.alias(source, module_end, target, bindings)
             continue
         }
+        if (word == "import") { i = try interface.alias(source, i, name, bindings) }
         bool cycle = try contains(active, name)
         if (cycle) { return error("cyclic import: " + name) }
         bool loaded = try contains(done, name)
         if (!loaded) {
             list.push(active, name)
             string child = try fs.read_text(dir + name + ".ion")
-            string deps = try visit(child, dir, active, done)
+            strings local_bindings = list.new()
+            string deps = try visit(child, dir, active, done, local_bindings)
             list.push(output, deps)
-            list.push(output, "namespace ion_" + name + " {")
+            string impl = "module_impl_" + name
+            list.push(output, "namespace " + impl + " {")
+            list.push(output, list.join(local_bindings, "\n"))
             string unit = try emitter.translate(child)
             list.push(output, unit)
             list.push(output, "}")
+            string exports = try interface.exposed(child, impl)
+            list.push(output, "namespace ion_" + name + " {" + exports + "}")
             list.push(done, name)
             string removed = try list.pop(active)
         }
@@ -63,7 +80,8 @@ result<string> visit(string source, string dir, strings active, strings done) {
 
 public result<string> translate(string path, string source) {
     string dir = try directory(path)
-    string deps = try visit(source, dir, list.new(), list.new())
+    strings bindings = list.new()
+    string deps = try visit(source, dir, list.new(), list.new(), bindings)
     string unit = try emitter.translate(source)
-    return ok("#include \"ion_bootstrap.hpp\"\n" + deps + "\n" + unit)
+    return ok("#include \"ion_bootstrap.hpp\"\n" + deps + "\n" + list.join(bindings, "\n") + "\n" + unit)
 }

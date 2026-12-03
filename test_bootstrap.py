@@ -13,7 +13,7 @@ class BootstrapTests(unittest.TestCase):
             work = Path(tmp)
             seed, stage1, stage2, cxx = build(work)
             sdk = stage2.parent
-            source = work / 'src/driver.ion'
+            source = work / 'src/main.ion'
             for data in [source.read_text(encoding='utf-8'), 'α\u2003\x1c// коммент\n0..9 2.4e-3f64 /*\n*/ "😀" != "\\""', '"oops\n/* tail']:
                 fixture = work / 'тест lexer.ion'
                 fixture.write_bytes(data.encode())
@@ -46,6 +46,13 @@ i32 times_six(i32 n) { return n * 006i32 }
             subprocess.run([stage2, 'build', fixture, exe, sdk, *cxx], check=True)
             out = subprocess.check_output([exe], cwd=work, input='е́🌍\r\n\n'.encode())
             self.assertEqual(out.splitlines(), [b'6', b'true', b'true', b'7', b'1.5', b'5', b'7', b'0', b'eof'])
+            (work / 'numbers.ion').write_text('i32 private_fn(){return 1} public i32 answer(){return 42}')
+            sample.write_text('import numbers as n; i32 main(){return n.answer()}')
+            subprocess.run([stage2, 'build', sample, exe, sdk, *cxx], check=True)
+            self.assertEqual(subprocess.run([exe]).returncode, 42)
+            sample.write_text('import numbers as n; i32 main(){return n.private_fn()}')
+            hidden = subprocess.run([stage2, 'build', sample, exe, sdk, *cxx], capture_output=True)
+            self.assertNotEqual(hidden.returncode, 0)
             sample.write_text('i32 main() { return 1u9 }')
             for compiler in (seed, stage1, stage2):
                 run = subprocess.run([compiler, 'compile', sample], capture_output=True)

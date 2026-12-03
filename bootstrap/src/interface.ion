@@ -1,0 +1,44 @@
+import branches
+import lexer
+import std.list
+import std.str
+
+public result<string> exposed(string source, string impl) {
+    strings declarations = list.new()
+    mut u64 i = 0
+    mut i32 depth = 0
+    mut bool visible = false
+    mut string prev = ""
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        i = end
+        if (lexer.trivia(word)) { continue }
+        if (depth == 0) {
+            if (word == "public") { visible = true }
+            if (word == "(" && visible) {
+                list.push(declarations, "using ::" + impl + "::ion_" + prev + ";")
+                visible = false
+            }
+            if (word == "export" || word == "use") { visible = false }
+        }
+        if (word == "{") { depth++ }
+        if (word == "}") { depth-- }
+        prev = word
+    }
+    return ok(list.join(declarations, "\n"))
+}
+
+public result<u64> alias(string source, u64 offset, string target, strings bindings) {
+    u64 at = try branches.next_word(source, offset)
+    if (at == str.byte_len(source)) { return ok(offset) }
+    u64 end = lexer.end_of_token(source, at)
+    string word = try str.slice(source, at, end)
+    if (word != "as") { return ok(offset) }
+    u64 start = try branches.next_word(source, end)
+    if (!lexer.letter(str.byte_at(source, start))) { return error("expected module alias") }
+    u64 last = lexer.end_of_token(source, start)
+    string name = try str.slice(source, start, last)
+    if (name != target) { list.push(bindings, "namespace ion_" + name + " = ::ion_" + target + ";") }
+    return ok(last)
+}

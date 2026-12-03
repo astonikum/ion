@@ -31,22 +31,14 @@ using ion_strings = std::shared_ptr<std::vector<ion_string>>;
 #include "sdk/system.hpp"
 #include "sdk/stdlib.hpp"
 
-#ifdef ION_COMPILER
-ion_result<ion_i32> ion_run_cli();
-#else
 ion_i32 ion_main();
-#endif
 int main(int argc, char **argv) {
     ion_init_args(argc, argv);
 #ifdef _WIN32
     _setmode(_fileno(stdout), _O_BINARY);
 #endif
     try {
-#ifdef ION_COMPILER
-        return ~ion_run_cli();
-#else
         return ion_main();
-#endif
     } catch (const ion_failure& error) {
         std::cerr << error.ion_message << '\n';
         return 1;

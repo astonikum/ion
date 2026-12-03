@@ -57,7 +57,6 @@ public result<i32> run_cli() {
         list.push(cmd, "-std=c++17")
         list.push(cmd, "-I")
         list.push(cmd, sdk)
-        if (mode == "bootstrap") { list.push(cmd, "-DION_COMPILER") }
         if (mode == "llvm") {
             list.push(cmd, "-S")
             list.push(cmd, "-emit-llvm")

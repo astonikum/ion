@@ -31,14 +31,14 @@ def build(work):
     shutil.copytree(BOOT / 'sdk', sdk / 'sdk')
     shutil.copyfile(BOOT / 'ion_bootstrap.hpp', sdk / 'ion_bootstrap.hpp')
     subprocess.run([*cc, '-c', str(ROOT / 'ion_std/runtime.c'), '-o', str(sdk / 'runtime.o')], check=True)
-    source = work / 'src/driver.ion'
+    source = work / 'src/main.ion'
     stage1 = work / ('stage 1' + SUFFIX)
     stage2 = sdk / ('ion-bootstrap' + SUFFIX)
     for compiler, output in [(seed, stage1), (stage1, stage2)]:
         subprocess.run([compiler, 'bootstrap', source, output, sdk, *cxx], check=True)
     ir = work / 'compiler.ll'
     def emit_ir(compiler):
-        subprocess.run([compiler, 'llvm', source, ir, sdk, *cxx, '-DION_COMPILER'], check=True)
+        subprocess.run([compiler, 'llvm', source, ir, sdk, *cxx], check=True)
         return ir.read_bytes()
     first = emit_ir(stage1)
     if b'define ' not in first or first != emit_ir(stage2):

@@ -4,6 +4,7 @@ public export literals
 public export branches
 public export arrays
 public export emitter
+public export interface
 public export modules
 export driver
 
