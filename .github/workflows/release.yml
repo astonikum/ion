@@ -44,7 +44,9 @@ jobs:
           "$compiler" run > output.txt
           tr -d '\r' < output.txt | grep -Fx ready
       - name: Build verified self-hosted compiler and native SDK
-        run: python -m bootstrap.build "dist/${{ matrix.asset }}-bootstrap"
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: python -m bootstrap.build "dist/${ASSET%.exe}-bootstrap"
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.asset }}
@@ -68,5 +70,7 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Building ION programs requires a 64-bit Clang or Zig toolchain on PATH.'
+            flags=()
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'The standalone ion CLI builds projects with Clang or Zig on PATH. The bootstrap ZIP contains the experimental self-hosted compiler, native SDK and usage instructions. Its supported language subset is documented in the included README.'
           fi
