@@ -242,12 +242,14 @@ static Package *load_package(Compiler *c, Text *manifest, int root, unsigned dep
     seek(c, (Cursor){tokens, 0, c->token_count, (const char *)identity->bytes});
     Property *fields = json_object(c);
     if (*word(c)) syntax(c, "trailing data after JSON object");
-    Text *dir = ion_path_parent(identity);
+    /* Resolve manifest-relative paths from the original spelling. Windows
+       extended canonical paths cannot contain / or relative components. */
+    Text *dir = ion_path_parent(manifest);
     const char *kind = (const char *)field_text(c, fields, "kind", from("bin"))->bytes;
     if (!eq(kind, "bin") && !eq(kind, "lib")) syntax(c, "expected kind bin or lib");
     if (!root && !eq(kind, "lib")) syntax(c, "dependency must have kind lib");
     if (root && !eq(kind, "bin")) syntax(c, "expected an executable root package");
-    Text *name = field_text(c, fields, "name", ion_path_basename(dir));
+    Text *name = field_text(c, fields, "name", ion_path_basename(ion_path_parent(identity)));
     if (!name->header.len) syntax(c, "empty package name");
     p->name = (const char *)name->bytes;
     for (Package *other = p->next; other; other = other->next)

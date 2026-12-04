@@ -35,6 +35,13 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - name: Select Clang 15 on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p "$RUNNER_TEMP/ion-toolchain"
+          ln -s "$(command -v clang-15)" "$RUNNER_TEMP/ion-toolchain/clang"
+          "$RUNNER_TEMP/ion-toolchain/clang" --version
+          echo "$RUNNER_TEMP/ion-toolchain" >> "$GITHUB_PATH"
       - name: Install Zig on Windows
         if: runner.os == 'Windows'
         env:
@@ -105,5 +112,5 @@ jobs:
           else
             flags=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Ion now emits LLVM IR directly. Use ion compile to inspect the IR or ion build --target to link a binary. Choose the ZIP for your operating system and CPU: Linux, macOS, or Windows on x86_64 or arm64. Each ZIP includes the self-hosted compiler, native SDK, and usage instructions. Use Clang on Linux or macOS and Zig on Windows.'
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Ion now emits LLVM IR directly. Use ion compile to inspect the IR or ion build --target to link a binary. Choose the ZIP for your operating system and CPU: Linux, macOS, or Windows on x86_64 or arm64. Each ZIP includes the compiler, native SDK, and usage instructions. Use Clang 15 or newer on Linux, Clang on macOS, and Zig on Windows.'
           fi
