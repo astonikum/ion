@@ -1,18 +1,27 @@
 #include <errno.h>
+#include <math.h>
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
 #include <fcntl.h>
 #include <io.h>
 #include <process.h>
+#include <direct.h>
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <dirent.h>
+#include <sys/utsname.h>
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <unistd.h>
 #include <sys/wait.h>
 extern char **environ;
@@ -20,8 +29,15 @@ extern char **environ;
 
 typedef struct { size_t refs, len; } Header;
 typedef struct { Header header; unsigned char bytes[]; } Text;
-/* SIZE_MAX cannot be a text length. Lists share the reference-counted header. */
-typedef struct { Header header; size_t count, capacity; Text **items; } Strings;
+/* SIZE_MAX identifies a reference-counted collection. */
+enum { CELL_SIGNED = 1, CELL_UNSIGNED, CELL_FLOAT, CELL_TEXT };
+typedef struct {
+    Header header;
+    size_t count, capacity;
+    uint64_t *items;
+    int key, value;
+} Collection;
+typedef Collection Strings;
 
 typedef struct Pin { struct Pin *prev; Header *text; } Pin;
 static Pin *pins;
@@ -42,13 +58,15 @@ static void pin(void *ptr) {
     ++s->refs;
 }
 
+static void clear(Collection *c);
+
 static void release(void *ptr) {
     Header *s = ptr;
     if (!s || !s->refs || --s->refs) return;
     if (s->len == SIZE_MAX) {
-        Strings *list = (Strings *)s;
-        for (size_t i = 0; i < list->count; ++i) release(list->items[i]);
-        free(list->items);
+        Collection *c = (Collection *)s;
+        clear(c);
+        free(c->items);
     }
     free(s);
 }
@@ -81,8 +99,15 @@ typedef struct { Text *code, *message, *value; } Read;
 typedef struct { Text *code, *message; } Status;
 
 #include "strings.inc"
-#include "lists.inc"
+#include "collections.inc"
 #include "process.inc"
 #include "tempfiles.inc"
 #include "io.inc"
 #include "paths.inc"
+#include "system.inc"
+#include "filesystem.inc"
+
+int ion_math_is_nan(double x) { return isnan(x) != 0; }
+int ion_math_is_inf(double x) { return isinf(x) != 0; }
+int ion_math_is_finite(double x) { return isfinite(x) != 0; }
+int ion_math_sign_bit(double x) { return signbit(x) != 0; }

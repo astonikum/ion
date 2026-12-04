@@ -21,6 +21,10 @@ TOKEN = re.compile(r'"(?:[^"\\\r\n]|\\[^\r\n])*"|\s+|//[^\n]*|/\*[\s\S]*?\*/|[A-
 KEYWORDS = NUMERIC | set('string strings result try mut move auto if else return void bool true false while for foreach in switch case default break continue public export import as use'.split())
 
 
+SCALARS = NUMERIC | {'bool', 'string'}
+COLLECTION_TYPES = set(ion_std.COLLECTION_TYPES)
+
+
 class Parser:
     def __init__(self, source):
         self.tokens = []
@@ -128,6 +132,34 @@ class Parser:
                 self.pos += 1
         return funcs
 
+    def type_args(self):
+        kinds = []
+        while True:
+            if self.word not in SCALARS:
+                self.error('expected a scalar type argument')
+            kinds.append(self.word)
+            self.pos += 1
+            if self.take('>'):
+                return kinds
+            self.need(',')
+
+    def collection_kind(self, module, kinds):
+        if len(kinds) != (2 if module == 'map' else 1):
+            self.error(f'{module} expects {"two" if module == "map" else "one"} type arguments')
+        if module == 'map' and kinds[0] in ('f32', 'f64'):
+            self.error('map key must be a string, integer or bool')
+        return f'{module}s<{",".join(kinds)}>'
+
+    def array_length(self):
+        word = self.word
+        if not word.isdecimal():
+            self.error('expected fixed array length')
+        count = word.lstrip('0') or '0'
+        if len(count) > 10 or int(count) > 2**31 - 1:
+            self.error('fixed array length is out of range')
+        self.pos += 1
+        self.need(']')
+        return int(count)
 
     def typed(self):
         mutable = self.take('mut')
@@ -136,13 +168,27 @@ class Parser:
             self.need('<')
             if self.word == 'mut':
                 self.error('apply mut to the result binding')
-            inner = 'void' if self.take('void') else self.typed().kind
+            if self.take('void'):
+                inner = 'void'
+            else:
+                payload = self.typed()
+                if payload.count is not None:
+                    self.error('result payload must be a scalar')
+                inner = payload.kind
             self.need('>')
             return Type(f'result<{inner}>', mutable)
-        if kind not in NUMERIC and kind not in ('bool', 'string', 'strings'):
+        if kind not in SCALARS | COLLECTION_TYPES | {'strings'}:
             self.error('expected type')
         self.pos += 1
-        return Type(kind, mutable)
+        if kind in COLLECTION_TYPES:
+            self.need('<')
+            kind = self.collection_kind(ion_std.COLLECTION_TYPES[kind], self.type_args())
+        count = self.array_length() if self.take('[') else None
+        return Type(kind, mutable, count)
+
+    def starts_declaration(self):
+        return (self.word in SCALARS | {'auto', 'mut', 'strings', 'result'} or
+                self.word in COLLECTION_TYPES and self.tokens[self.pos + 1][0] == '<')
 
 
 @dataclass(frozen=True)
@@ -150,6 +196,14 @@ class Type:
     kind: str = 'i32'
     mutable: bool = False
     count: int | None = None
+
+    def __post_init__(self):
+        if self.kind == 'strings':
+            object.__setattr__(self, 'kind', 'arrays<string>')
+
+    @property
+    def collection(self):
+        return self.kind.split('<', 1)[0] in COLLECTION_TYPES
 
     @property
     def llvm(self):
@@ -162,7 +216,9 @@ class Type:
             return '{ptr, ptr' + payload + '}'
         if self.kind == 'error':
             return '{ptr, ptr}'
-        return {'string': 'ptr', 'strings': 'ptr', 'bool': 'i32', 'f32': 'float', 'f64': 'double'}.get(self.kind, 'i' + self.kind[1:])
+        if self.kind == 'string' or self.collection:
+            return 'ptr'
+        return {'bool': 'i32', 'f32': 'float', 'f64': 'double'}.get(self.kind, 'i' + self.kind[1:])
 
     @property
     def inner(self):
@@ -172,7 +228,7 @@ class Type:
     def refs(self):
         if self.inner is not None:
             return 2 + Type(self.inner).refs
-        return {'string': 1, 'strings': 1, 'error': 2}.get(self.kind, 0)
+        return 2 if self.kind == 'error' else int(self.kind == 'string' or self.collection)
 
     @property
     def size(self):
@@ -379,20 +435,22 @@ class Compiler(Parser):
         self.emit(f'store ptr {p}, ptr {slot}')
         self.event(slot, 'live')
 
-    def call(self, name):
+    def call(self, name, kinds=None):
         if self.resolve_call:
             try:
                 symbol, signature = self.resolve_call(name)
             except Error as err:
                 self.error(str(err))
             if symbol.startswith('std.'):
-                return self.std_call(symbol)
+                return self.std_call(symbol, kinds)
             if symbol not in self.local_symbols:
                 self.externals[symbol] = signature
         else:
             if name not in self.funcs:
                 self.error(f'unknown function {name}')
             symbol, signature = name, self.funcs[name]
+        if kinds is not None:
+            self.error('type arguments require a standard collection constructor')
         result, params, _ = signature
         args = []
         if result is not None:
@@ -501,9 +559,13 @@ class Compiler(Parser):
             return Value('', None)
         return Value(self.temp(f'extractvalue {v.type.scalar} {raw}, 2'), Type(v.type.inner))
 
-    def std_call(self, symbol):
+    def std_call(self, symbol, kinds):
         _, module, name = symbol.split('.')
         args = self.arguments()
+        if module in ion_std.COLLECTION_MODULES:
+            return self.collection_call(module, name, args, kinds)
+        if kinds is not None:
+            self.error('type arguments require a standard collection constructor')
         if symbol in ion_std.NATIVE_CALLS:
             native, params, result = ion_std.NATIVE_CALLS[symbol]
             if len(args) != len(params):
@@ -524,7 +586,11 @@ class Compiler(Parser):
             if typ:
                 return Value(self.temp(f'load {typ.scalar}, ptr {slot}'), typ)
             return Value('', None)
-        arity = 2 if name in ('min', 'max') else 1
+        arity = {'min': 2, 'max': 2, 'clamp': 3, **ion_std.MATH_FUNCTIONS}.get(name, 1)
+        if module == 'math' and name in ion_std.MATH_CONSTANTS:
+            if args:
+                self.error(f'{symbol} expects no arguments')
+            return Value(self.numeric_constant(ion_std.MATH_CONSTANTS[name], 'f64'), Type('f64'))
         if len(args) != arity or any(v.type.count is not None for v in args):
             self.error(f'{symbol} expects {arity} scalar arguments')
         v = args[0]
@@ -550,21 +616,30 @@ class Compiler(Parser):
             if name == 'println':
                 self.emit('call void @ion_newline()')
             return Value('', None)
-        if name in ('min', 'max') and v.literal_text and not args[1].literal_text:
-            self.compatible(args[1].type, v)
-            typ = Type(v.type.kind)
-            t, value = typ.scalar, v.ir
+        anchor = next((arg for arg in args if arg.literal_text is None), v)
+        if all(arg.literal_text is not None for arg in args):
+            anchor = next((arg for arg in args if arg.type.floating), anchor)
+        typ = Type(anchor.type.kind)
+        t = typ.scalar
         if typ.kind not in NUMERIC:
             self.error(f'{symbol} expects numbers')
-        if name in ('min', 'max'):
-            self.compatible(typ, args[1])
-            pred = ('olt' if typ.floating else typ.kind[0].replace('i', 's') + 'lt')
+        for arg in args:
+            self.compatible(typ, arg)
+        value = v.ir
+        if name in ('min', 'max', 'clamp'):
+            pred = 'olt' if typ.floating else ('ult' if typ.kind.startswith('u') else 'slt')
             cmp = 'fcmp' if typ.floating else 'icmp'
-            a, b = value, args[1].ir
-            bit = self.temp(f'{cmp} {pred} {t} {a}, {b}')
-            if name == 'max':
-                a, b = b, a
-            return Value(self.temp(f'select i1 {bit}, {t} {a}, {t} {b}'), typ)
+
+            def select(a, b, maximum):
+                bit = self.temp(f'{cmp} {pred} {t} {a}, {b}')
+                if maximum:
+                    a, b = b, a
+                return self.temp(f'select i1 {bit}, {t} {a}, {t} {b}')
+
+            result = select(value, args[1].ir, name != 'min')
+            if name == 'clamp':
+                result = select(result, args[2].ir, False)
+            return Value(result, typ)
         if name == 'abs' and not typ.floating:
             if typ.kind.startswith('u'):
                 return v
@@ -573,9 +648,119 @@ class Compiler(Parser):
             return Value(self.temp(f'select i1 {bit}, {t} {neg}, {t} {value}'), typ)
         if not typ.floating:
             self.error(f'{symbol} expects f32 or f64')
-        intrinsic = 'llvm.' + ('fabs' if name == 'abs' else name) + '.' + typ.kind
-        self.intrinsics.add(f'declare {t} @{intrinsic}({t})')
-        return Value(self.temp(f'call {t} @{intrinsic}({t} {value})'), typ)
+        if name in ion_std.MATH_PREDICATES:
+            if t == 'float':
+                value = self.temp(f'fpext float {value} to double')
+            return Value(self.temp(f'call i32 @ion_math_{name}(double {value})'), BOOL)
+        native = ('llvm.fabs.' + typ.kind if name == 'abs' else name + ('f' if t == 'float' else ''))
+        self.intrinsics.add(f'declare {t} @{native}({", ".join([t] * arity)})')
+        operands = ', '.join(f'{t} {arg.ir}' for arg in args)
+        return Value(self.temp(f'call {t} @{native}({operands})'), typ)
+
+    @staticmethod
+    def cell_tag(kind):
+        return {'i': 1, 'f': 3, 's': 4}.get(kind[0], 2)
+
+    def pack_cell(self, value):
+        t, ir = value.type.scalar, value.ir
+        if t == 'ptr':
+            return self.temp(f'ptrtoint ptr {ir} to i64')
+        if value.type.floating:
+            if t == 'float':
+                ir = self.temp(f'fpext float {ir} to double')
+            return self.temp(f'bitcast double {ir} to i64')
+        if t != 'i64':
+            ext = 'sext' if value.type.kind.startswith('i') else 'zext'
+            return self.temp(f'{ext} {t} {ir} to i64')
+        return ir
+
+    def unpack_cell(self, raw, typ):
+        t = typ.scalar
+        if t == 'ptr':
+            return self.temp(f'inttoptr i64 {raw} to ptr')
+        if typ.floating:
+            ir = self.temp(f'bitcast i64 {raw} to double')
+            return self.temp(f'fptrunc double {ir} to float') if t == 'float' else ir
+        return self.temp(f'trunc i64 {raw} to {t}') if t != 'i64' else raw
+
+    def collection_call(self, module, name, args, kinds):
+        symbol = f'std.{module}.{name}'
+        if name == 'new':
+            if args:
+                self.error(f'{symbol} expects no value arguments')
+            if kinds is None:
+                if module == 'map':
+                    self.error(f'{symbol} requires key and value types')
+                kinds = ['string']
+            typ = Type(self.collection_kind(module, kinds))
+            key = self.cell_tag(kinds[0]) if module == 'map' else 0
+            value = self.cell_tag(kinds[-1])
+            return Value(self.temp(f'call ptr @ion_collection_new(i32 {key}, i32 {value})'), typ)
+        if kinds is not None:
+            self.error('type arguments belong on collection constructors')
+        if module == 'array' and name == 'len' and len(args) == 1 and args[0].type.count is not None:
+            return Value(str(args[0].type.count), Type('u64'))
+        if (not args or args[0].type.count is not None or
+                not args[0].type.kind.startswith(module + 's<')):
+            self.error(f'{symbol} expects a {module} collection')
+        kinds = args[0].type.kind.split('<', 1)[1][:-1].split(',')
+        key, value = kinds[0], kinds[-1]
+        first = '$' + key if module == 'map' else 'u64'
+        spec = {
+            'len': ('collection_len', (), 'u64'),
+            'clear': ('collection_clear', (), None),
+            'get': (module + '_get' if module == 'map' else 'collection_get', (first,), value),
+            'set': (module + '_set' if module == 'map' else 'collection_set', (first, '$' + value), None if module == 'map' else 'void'),
+            'has': ('map_has', (first,), 'bool'),
+            'insert': ('collection_insert', ('u64', '$' + value), 'void'),
+            'remove': ('map_remove', (first,), 'bool') if module == 'map' else
+                      ('collection_remove', ('u64',), value),
+            'push': ('collection_push', ('$' + value,), None),
+            'pop': ('collection_pop', (), value),
+            'peek': ('collection_peek', (), value),
+            'join': ('array_join', ('string',), 'string'),
+        }
+        native, params, result = spec[name]
+        if len(args) != len(params) + 1:
+            self.error(f'{symbol} expects {len(params) + 1} arguments')
+        if name == 'join' and value != 'string':
+            self.error('std.array.join expects an array of strings')
+        operands = [f'ptr {args[0].ir}']
+        for param, arg in zip(params, args[1:]):
+            typ = Type(param.removeprefix('$'))
+            self.compatible(typ, arg)
+            operands.append('i64 ' + self.pack_cell(arg) if param.startswith('$') else f'{typ.scalar} {arg.ir}')
+        if name in ('push', 'pop', 'peek'):
+            operands.append(f'i32 {int(module == "heap")}')
+        reads_value = name in ('get', 'pop', 'peek') or name == 'remove' and module == 'array'
+        if reads_value or result == 'void':
+            typ = Type(f'result<{result}>')
+            layout = '{ptr, ptr, i64}' if result != 'void' else typ.scalar
+            slot = self.stack(layout)
+            self.emit(f'call void @ion_{native}(ptr {slot}, {", ".join(operands)})')
+            raw = self.temp(f'load {layout}, ptr {slot}')
+            if layout == typ.scalar:
+                return Value(raw, typ)
+            code = self.temp(f'extractvalue {layout} {raw}, 0')
+            message = self.temp(f'extractvalue {layout} {raw}, 1')
+            packed = self.temp(f'extractvalue {layout} {raw}, 2')
+            payload = Type(result)
+            data = self.unpack_cell(packed, payload)
+            pair = self.temp(f'insertvalue {typ.scalar} zeroinitializer, ptr {code}, 0')
+            pair = self.temp(f'insertvalue {typ.scalar} {pair}, ptr {message}, 1')
+            return Value(self.temp(f'insertvalue {typ.scalar} {pair}, {payload.scalar} {data}, 2'), typ)
+        typ = Type(result) if result else None
+        call = f'call {typ.scalar if typ else "void"} @ion_{native}({", ".join(operands)})'
+        if typ:
+            return Value(self.temp(call), typ)
+        self.emit(call)
+        return Value('', None)
+
+    def call_types(self):
+        if self.word == '<' and self.tokens[self.pos + 1][0] in SCALARS:
+            self.pos += 1
+            return self.type_args()
+        return None
 
     def guard(self, invalid):
         fail, ok = self.fresh(), self.fresh()
@@ -675,8 +860,10 @@ class Compiler(Parser):
             return Value('0', BOOL)
         moved = self.take('move')
         name = self.qualified()
-        if not moved and self.take('('):
-            return self.call(name)
+        kinds = self.call_types() if not moved else None
+        if kinds is not None or not moved and self.word == '(':
+            self.need('(')
+            return self.call(name, kinds)
         base, _, field = name.partition('.')
         slot, typ = self.lookup(base)
         if field:
@@ -796,9 +983,9 @@ class Compiler(Parser):
             self.assign(self.declare(name, v.type), v.type, v)
             return
         if self.take('['):
-            count = int(self.literal())
-            self.need(']')
-            typ = Type(typ.kind, typ.mutable, count)
+            if typ.count is not None:
+                self.error('expected one fixed array length')
+            typ = Type(typ.kind, typ.mutable, self.array_length())
         slot = self.declare(name, typ)
         if not self.take('='):
             return
@@ -818,8 +1005,10 @@ class Compiler(Parser):
 
     def action(self):
         name = self.qualified()
-        if self.take('('):
-            result = self.call(name)
+        kinds = self.call_types()
+        if kinds is not None or self.word == '(':
+            self.need('(')
+            result = self.call(name, kinds)
             if result.owned:
                 self.dispose(result.ir, result.type)
             return
@@ -909,7 +1098,7 @@ class Compiler(Parser):
         self.scopes.append({})
         head, body, step, end = (self.fresh() for _ in range(4))
         if mode == 'for':
-            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'strings', 'result'}:
+            if self.starts_declaration():
                 self.declaration()
             elif self.word != ';':
                 self.action()
@@ -1093,7 +1282,7 @@ class Compiler(Parser):
             self.emit('ret void')
             self.current = None
         else:
-            if self.word in NUMERIC | {'auto', 'mut', 'bool', 'string', 'strings', 'result'}:
+            if self.starts_declaration():
                 self.declaration()
             else:
                 self.action()

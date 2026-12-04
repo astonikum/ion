@@ -54,9 +54,76 @@ template<class T> T ion_abs(T n) {
     else if constexpr (std::is_signed_v<T>) return n < 0 ? static_cast<T>(0 - static_cast<std::make_unsigned_t<T>>(n)) : n;
     else return n;
 }
-template<class T> T ion_min(T a, T b) { return std::min(a, b); }
-template<class T> T ion_max(T a, T b) { return std::max(a, b); }
-template<class T> T ion_floor(T n) { return std::floor(n); }
-template<class T> T ion_ceil(T n) { return std::ceil(n); }
-template<class T> T ion_sqrt(T n) { return std::sqrt(n); }
+template<class T> T ion_min(T a, T b) { return a < b ? a : b; }
+template<class T> T ion_max(T a, T b) { return a < b ? b : a; }
+template<class T> T ion_clamp(T x, T low, T high) { return ion_min(ion_max(x, low), high); }
+
+#define ION_MATH_1(name) \
+    template<class T> T ion_##name(T x) { \
+        static_assert(std::is_floating_point_v<T>, "math function requires f32 or f64"); \
+        return std::name(x); \
+    }
+#define ION_MATH_2(name) \
+    template<class T> T ion_##name(T x, T y) { \
+        static_assert(std::is_floating_point_v<T>, "math function requires f32 or f64"); \
+        return std::name(x, y); \
+    }
+ION_MATH_1(sqrt)
+ION_MATH_1(cbrt)
+ION_MATH_1(exp)
+ION_MATH_1(exp2)
+ION_MATH_1(expm1)
+ION_MATH_1(log)
+ION_MATH_1(log2)
+ION_MATH_1(log10)
+ION_MATH_1(log1p)
+ION_MATH_1(sin)
+ION_MATH_1(cos)
+ION_MATH_1(tan)
+ION_MATH_1(asin)
+ION_MATH_1(acos)
+ION_MATH_1(atan)
+ION_MATH_1(sinh)
+ION_MATH_1(cosh)
+ION_MATH_1(tanh)
+ION_MATH_1(asinh)
+ION_MATH_1(acosh)
+ION_MATH_1(atanh)
+ION_MATH_1(floor)
+ION_MATH_1(ceil)
+ION_MATH_1(trunc)
+ION_MATH_1(round)
+ION_MATH_1(erf)
+ION_MATH_1(erfc)
+ION_MATH_1(tgamma)
+ION_MATH_1(lgamma)
+ION_MATH_2(pow)
+ION_MATH_2(hypot)
+ION_MATH_2(atan2)
+ION_MATH_2(fmod)
+ION_MATH_2(remainder)
+ION_MATH_2(copysign)
+ION_MATH_2(fdim)
+ION_MATH_2(nextafter)
+#undef ION_MATH_1
+#undef ION_MATH_2
+
+template<class T> T ion_fma(T x, T y, T z) {
+    static_assert(std::is_floating_point_v<T>, "math function requires f32 or f64");
+    return std::fma(x, y, z);
+}
+inline ion_f64 ion_pi() { return 3.141592653589793; }
+inline ion_f64 ion_tau() { return 6.283185307179586; }
+inline ion_f64 ion_e() { return 2.718281828459045; }
+
+#define ION_PREDICATE(name, native) \
+    template<class T> bool ion_##name(T x) { \
+        static_assert(std::is_floating_point_v<T>, "math function requires f32 or f64"); \
+        return std::native(x); \
+    }
+ION_PREDICATE(is_nan, isnan)
+ION_PREDICATE(is_inf, isinf)
+ION_PREDICATE(is_finite, isfinite)
+ION_PREDICATE(sign_bit, signbit)
+#undef ION_PREDICATE
 }

@@ -3,10 +3,11 @@ static void console(void) {
     static int initialized;
     if (!initialized) {
         initialized = 1;
-        if (_isatty(_fileno(stdout))) SetConsoleOutputCP(CP_UTF8);
+        if (_isatty(_fileno(stdout)) || _isatty(_fileno(stderr))) SetConsoleOutputCP(CP_UTF8);
         if (_isatty(_fileno(stdin))) SetConsoleCP(CP_UTF8);
         _setmode(_fileno(stdin), _O_BINARY);
         _setmode(_fileno(stdout), _O_BINARY);
+        _setmode(_fileno(stderr), _O_BINARY);
     }
 #endif
 }

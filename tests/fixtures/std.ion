@@ -1,7 +1,19 @@
+import std.array
+import std.heap
+import std.map
+import std.stack
+import std
+use std.array.new as make_array
+use std.heap.peek
 import std.io
 import std.fs
 import std.math
 import std.str
+import std.env
+import std.os
+import std.path
+import std.process
+import std.time
 
 result<void> copy_line(string path) {
     string line = try io.read_line()
@@ -15,6 +27,8 @@ result<i32> missing() {
 }
 
 result<i32> run() {
+    try collections()
+    try system_apis()
     switch(missing()) {
         case error(err): if(err.code != "not_found") { return error(err) }
         case ok(v): return error("test", "Expected a missing file")
@@ -49,9 +63,200 @@ result<i32> run() {
 }
 
 i32 main() {
+    switch (array.get(process.args(), 1)) {
+        case ok(arg): if (arg == "--ion-system-child") { return system_child() }
+        case error(err): {}
+    }
     switch(run()) {
         case ok(code): return code
         case error(err): io.println(err.message)
                          return 1
+    }
+}
+
+i32[3] fixed(i32[3] items) {
+    mut i32[3] copy = items
+    copy[0] += 2
+    return copy
+}
+
+result<arrays<bool>> switches() {
+    arrays<bool> values = array.new<bool>()
+    array.push(values, true)
+    try array.insert(values, 0, false)
+    return ok(values)
+}
+
+result<i32> collections() {
+    i32[3] values = {1, 2, 3}
+    i32[3] changed = fixed(values)
+    i32[0] empty = {}
+    if (values[0] != 1 || changed[0] != 3 || array.len(changed) != 3 || array.len(empty) != 0) {
+        return error("fixed arrays")
+    }
+    arrays<i32> numbers = make_array<i32>()
+    arrays<i32> alias = numbers
+    array.push(numbers, 1)
+    array.push(alias, 3)
+    try array.insert(numbers, 1, 2)
+    try array.set(numbers, 0, -7)
+    if (array.len(alias) != 3 || try array.get(alias, 0) != -7 || try array.remove(alias, 1) != 2 ||
+        try array.pop(numbers) != 3) { return error("growable arrays") }
+    array.clear(alias)
+    switch (array.pop(numbers)) {
+        case ok(value): return error("empty array")
+        case error(err): if (err.code != "range") { return error(err) }
+    }
+    arrays<bool> bits = try switches()
+    if (try array.remove(bits, 0) || !try array.pop(bits)) { return error("bool array") }
+    heaps<bool> choices = heap.new<bool>()
+    heap.push(choices, true)
+    heap.push(choices, false)
+    if (try heap.pop(choices) || !try heap.pop(choices)) { return error("bool heap") }
+    stacks<string> words = stack.new()
+    stack.push(words, "first")
+    stack.push(words, "second" + suffix())
+    if (try stack.peek(words) != "second!" || try stack.pop(words) != "second!" ||
+        try stack.pop(words) != "first") { return error("stack order") }
+    heaps<i64> priority = heap.new<i64>()
+    heap.push(priority, 30)
+    heap.push(priority, -4)
+    heap.push(priority, 10)
+    heap.push(priority, 0)
+    if (try peek(priority) != -4 || try heap.pop(priority) != -4 ||
+        try heap.pop(priority) != 0 || try heap.pop(priority) != 10 ||
+        try heap.pop(priority) != 30) { return error("heap order") }
+    heaps<f32> decimals = heap.new<f32>()
+    heap.push(decimals, math.sqrt(-1.0f32))
+    heap.push(decimals, 2.5f32)
+    if (try heap.pop(decimals) != 2.5f32 || !math.is_nan(try heap.pop(decimals))) {
+        return error("floating heap")
+    }
+    maps<i32, string> table = map.new<i32, string>()
+    mut i32 n = 0
+    while (n < 100) {
+        map.set(table, n, "present" + suffix())
+        n++
+    }
+    map.set(table, 42, "updated")
+    string saved = try map.get(table, 42)
+    n = 0
+    while (n < 99) {
+        if (!map.remove(table, n) || map.has(table, n)) { return error("map removal") }
+        n++
+    }
+    if (saved != "updated" || try map.get(table, 99) != "present!" || map.len(table) != 1) {
+        return error("map resize")
+    }
+    maps<string, bool> flags = map.new<string, bool>()
+    map.set(flags, "a\u0000", false)
+    map.set(flags, "a", true)
+    if (!map.has(flags, "a\u0000") || try map.get(flags, "a\u0000") ||
+        !try map.get(flags, "a")) { return error("string keys or bool values") }
+    switch (map.get(flags, "missing")) {
+        case ok(value): return error("missing key")
+        case error(err): if (err.code != "not_found") { return error(err) }
+    }
+    if (math.pow(2.0f32, 3.0f32) != 8.0f32 || math.floor(math.pi()) != 3.0 ||
+        std.math.hypot(3.0, 4.0) != 5.0 || math.fma(2.0, 3.0, 1.0) != 7.0 ||
+        math.clamp(7, 0, 5) != 5 || !math.is_finite(math.sin(math.tau())) ||
+        !math.is_inf(math.exp(1000.0)) || !math.sign_bit(math.copysign(0.0, -1.0))) {
+        return error("math functions")
+    }
+    string text = "é🌍\u0000!"
+    if (!str.contains(text, "🌍\u0000") || !str.starts_with(text, "é") ||
+        !str.ends_with(text, "\u0000!") || str.ends_with(text, "🌍")) { return error("string search") }
+    return ok(0)
+}
+
+string suffix() { return "!" }
+
+result<i32> system_apis() {
+    string original = try process.cwd()
+    string folder = path.join(original, "ion системные тесты")
+    if (path.separator() != "/" && path.separator() != "\\") { return error("path separator") }
+    if (path.basename(folder) != "ion системные тесты" || path.parent(folder) != original ||
+        path.extension("x.tar.gz") != ".gz" || path.extension(".profile") != "" ||
+        path.extension("..") != "") { return error("path components") }
+    if (try fs.exists(folder)) { return error("test directory already exists") }
+    try fs.mkdir(folder)
+    try fs.mkdir(folder)
+    if (!try fs.is_dir(folder) || try fs.is_file(folder)) { return error("directory type") }
+    string first = path.join(folder, "nested")
+    string second = path.join(first, "directory")
+    try fs.mkdir_all(second)
+    if (!try fs.is_dir(second)) { return error("recursive directory creation") }
+    try fs.rmdir(second)
+    try fs.rmdir(first)
+    try process.chdir(folder)
+    if (try fs.canonical(try process.cwd()) != try fs.canonical(folder)) { return error("cwd") }
+    arrays<u8> bytes = array.new<u8>()
+    array.push(bytes, 0)
+    array.push(bytes, 255)
+    try fs.write_bytes("тест.bin", bytes)
+    array.clear(bytes)
+    array.push(bytes, 10)
+    try fs.append_bytes("тест.bin", bytes)
+    if (!try fs.is_file("тест.bin") || try fs.size("тест.bin") != 3) { return error("file metadata") }
+    arrays<u8> contents = try fs.read_bytes("тест.bin")
+    if (array.len(contents) != 3 || try array.get(contents, 0) != 0u8 ||
+        try array.get(contents, 1) != 255u8 || try array.get(contents, 2) != 10u8) {
+        return error("binary round trip")
+    }
+    switch (fs.read_text("тест.bin")) {
+        case ok(value): return error("invalid binary accepted as UTF-8")
+        case error(err): if (err.code != "invalid_utf8") { return error(err) }
+    }
+    try fs.rename("тест.bin", "renamed.bin")
+    arrays<string> names = try fs.list_dir(".")
+    if (array.len(names) != 1 || try array.get(names, 0) != "renamed.bin") {
+        return error("directory entries")
+    }
+    try fs.remove_file("renamed.bin")
+    if (try fs.exists("renamed.bin") || array.len(try fs.list_dir(".")) != 0) { return error("file removal") }
+    try process.chdir(original)
+    try fs.rmdir(folder)
+    if (try fs.exists(folder)) { return error("directory removal") }
+    switch (fs.exists("bad\u0000path")) {
+        case ok(value): return error("ambiguous path")
+        case error(err): if (err.code != "invalid_argument") { return error(err) }
+    }
+
+    try env.set("ION_STD_SYSTEM_TEST", "")
+    if (try env.get("ION_STD_SYSTEM_TEST") != "") { return error("empty environment value") }
+    try env.set("ION_STD_SYSTEM_TEST", "значение")
+    if (try env.get("ION_STD_SYSTEM_TEST") != "значение") { return error("environment value") }
+    string exe = try process.executable()
+    if (!try fs.is_file(exe) || process.pid() == 0) { return error("process info") }
+    arrays<string> child = array.new()
+    array.push(child, exe)
+    array.push(child, "--ion-system-child")
+    if (try process.run(child) != 42) { return error("child process environment") }
+    try env.unset("ION_STD_SYSTEM_TEST")
+    try env.unset("ION_STD_SYSTEM_TEST")
+    switch (env.get("ION_STD_SYSTEM_TEST")) {
+        case ok(value): return error("removed environment variable")
+        case error(err): if (err.code != "not_found") { return error(err) }
+    }
+    if (os.platform() == "" || os.arch() == "" || os.cpu_count() == 0 || try os.hostname() == "") {
+        return error("system info")
+    }
+    if (os.platform() == "" || os.arch() == "" || os.cpu_count() == 0 ||
+        (os.platform() == "windows") != process.windows()) { return error("OS information") }
+    try os.hostname()
+    u64 before = try time.monotonic_ns()
+    try time.sleep_ms(2)
+    if (try time.monotonic_ns() <= before || try time.unix_ms() <= 0) { return error("clocks") }
+    if (io.is_terminal(-1)) { return error("invalid terminal stream") }
+    try io.write_error("")
+    try io.flush()
+    return ok(0)
+}
+
+i32 system_child() {
+    switch (env.get("ION_STD_SYSTEM_TEST")) {
+        case ok(value): if (value == "значение") { return 42 }
+                        return 2
+        case error(err): return 3
     }
 }

@@ -1,4 +1,4 @@
-import std.list
+import std.array
 import std.str
 import json_text
 import lexer
@@ -53,8 +53,8 @@ result<u64> value_end(string s, u64 start, u64 depth, strings fields) {
             }
             u64 last = try value_end(s, i, depth + 1, fields)
             if (depth == 0 && c == 123) {
-                list.push(fields, key)
-                list.push(fields, try str.slice(s, i, last))
+                array.push(fields, key)
+                array.push(fields, try str.slice(s, i, last))
             }
             i = space(s, last)
             if (str.byte_at(s, i) == stop) { return ok(i + 1) }
@@ -81,18 +81,18 @@ public result<strings> object(string s) {
     if (str.byte_at(s, 0) == 239 && str.byte_at(s, 1) == 187 && str.byte_at(s, 2) == 191) { start = 3 }
     start = space(s, start)
     if (str.byte_at(s, start) != 123) { return error("expected JSON object") }
-    strings fields = list.new()
+    strings fields = array.new()
     u64 end = try value_end(s, start, 0, fields)
     if (space(s, end) != str.byte_len(s)) { return error("trailing data after JSON object") }
     return ok(fields)
 }
 
 public result<string> field(strings fields, string key) {
-    mut u64 i = list.len(fields)
+    mut u64 i = array.len(fields)
     while (i >= 2) {
         i = i - 2
-        string name = try list.get(fields, i)
-        if (name == key) { return list.get(fields, i + 1) }
+        string name = try array.get(fields, i)
+        if (name == key) { return array.get(fields, i + 1) }
     }
     return ok("")
 }

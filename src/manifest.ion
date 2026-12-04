@@ -1,6 +1,6 @@
 import json
 import json_text
-import std.list
+import std.array
 import std.str
 import lexer
 
@@ -12,14 +12,14 @@ public result<string> text(strings fields, string key, string fallback) {
 
 public result<strings> dependencies(strings fields) {
     string raw = try json.field(fields, "dependencies")
-    if (raw == "") { return ok(list.new()) }
+    if (raw == "") { return ok(array.new()) }
     return json.object(raw)
 }
 
 public result<string> dependency_path(string spec) {
     strings fields = try json.object(spec)
     string path = try text(fields, "path", "")
-    if (list.len(fields) != 2 || path == "") { return error("dependency requires a local path") }
+    if (array.len(fields) != 2 || path == "") { return error("dependency requires a local path") }
     return ok(path)
 }
 

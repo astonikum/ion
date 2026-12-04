@@ -105,7 +105,12 @@ class LibraryTests(unittest.TestCase):
         harness = self.root/'address.c'
         harness.write_text("""
             #include <stdlib.h>
-            extern void pass(int **, int *) __asm__("ion.p62617365.pass");
+            #ifdef __APPLE__
+            #define PASS_SYMBOL "_ion.p62617365.pass"
+            #else
+            #define PASS_SYMBOL "ion.p62617365.pass"
+            #endif
+            extern void pass(int **, int *) __asm__(PASS_SYMBOL);
             int main(void) {
                 int *p = malloc(sizeof *p), *out;
                 *p = 7;

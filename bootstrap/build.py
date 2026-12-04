@@ -25,7 +25,7 @@ def build(work):
     env = {**os.environ, 'PYTHONPATH': str(ROOT)}
     subprocess.run([sys.executable, '-c', 'from ion_cli import main; raise SystemExit(main())', 'build'],
                    cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
-    seed, = (work / 'build').rglob('ion-bootstrap' + SUFFIX)
+    seed, = (work / 'build').rglob('ion' + SUFFIX)
     sdk = work / 'sdk'
     sdk.mkdir()
     shutil.copytree(BOOT / 'sdk', sdk / 'sdk')
@@ -33,7 +33,7 @@ def build(work):
     subprocess.run([*cc, '-c', str(ROOT / 'ion_std/runtime.c'), '-o', str(sdk / 'runtime.o')], check=True)
     source = work / 'ion.json'
     stage1 = work / ('stage 1' + SUFFIX)
-    stage2 = sdk / ('ion-bootstrap' + SUFFIX)
+    stage2 = sdk / ('ion' + SUFFIX)
     for compiler, output in [(seed, stage1), (stage1, stage2)]:
         subprocess.run([compiler, 'bootstrap', source, output, sdk, *cxx], check=True)
     ir = work / 'compiler.ll'

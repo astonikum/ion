@@ -47,13 +47,13 @@ class BootstrapProjectTests(unittest.TestCase):
                 self.assertIn(b'only valid for build', rejected.stdout + rejected.stderr)
         self.assertEqual(subprocess.run([output]).returncode, 42)
         app_source = app.parent / 'src/тест.ion'
-        app_source.write_text('''import std.list
+        app_source.write_text('''import std.array
 import std.process
 import left as l
 import right
 i32 main() {
     strings args = process.args()
-    switch(list.get(args, 1)) {
+    switch(array.get(args, 1)) {
         case ok(arg): if(arg == "тест с пробелами") { return l.value() + right.value() }
         case error(err): return 1
     }

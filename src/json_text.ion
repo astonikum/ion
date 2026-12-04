@@ -1,4 +1,4 @@
-import std.list
+import std.array
 import std.str
 
 i32 hex_value(i32 c) {
@@ -21,7 +21,7 @@ result<i32> hex4(string s, u64 offset) {
 }
 
 public result<string> decode(string token) {
-    strings out = list.new()
+    strings out = array.new()
     u64 length = str.byte_len(token)
     if (length < 2 || str.byte_at(token, 0) != 34 || str.byte_at(token, length - 1) != 34) { return error("expected JSON string") }
     mut u64 plain = 1
@@ -32,16 +32,16 @@ public result<string> decode(string token) {
         if (c < 32) { return error("control character in string literal") }
         if (c == 34) { return error("unexpected quote inside JSON string") }
         if (c != 92) { continue }
-        list.push(out, try str.slice(token, plain, i - 1))
+        array.push(out, try str.slice(token, plain, i - 1))
         if (i + 1 >= length) { return error("unterminated string escape") }
         i32 esc = str.byte_at(token, i)
         i++
-        if (esc == 34 || esc == 47 || esc == 92) { list.push(out, try str.from_scalar(esc)) }
-        else if (esc == 98) { list.push(out, try str.from_scalar(8)) }
-        else if (esc == 102) { list.push(out, try str.from_scalar(12)) }
-        else if (esc == 110) { list.push(out, try str.from_scalar(10)) }
-        else if (esc == 114) { list.push(out, try str.from_scalar(13)) }
-        else if (esc == 116) { list.push(out, try str.from_scalar(9)) }
+        if (esc == 34 || esc == 47 || esc == 92) { array.push(out, try str.from_scalar(esc)) }
+        else if (esc == 98) { array.push(out, try str.from_scalar(8)) }
+        else if (esc == 102) { array.push(out, try str.from_scalar(12)) }
+        else if (esc == 110) { array.push(out, try str.from_scalar(10)) }
+        else if (esc == 114) { array.push(out, try str.from_scalar(13)) }
+        else if (esc == 116) { array.push(out, try str.from_scalar(9)) }
         else if (esc == 117) {
             mut i32 cp = try hex4(token, i)
             i = i + 4
@@ -53,11 +53,11 @@ public result<string> decode(string token) {
                 i = i + 6
             }
             if (cp >= 56320 && cp <= 57343) { return error("unexpected low surrogate") }
-            list.push(out, try str.from_scalar(cp))
+            array.push(out, try str.from_scalar(cp))
         }
         else { return error("invalid string escape") }
         plain = i
     }
-    list.push(out, try str.slice(token, plain, length - 1))
-    return ok(list.join(out, ""))
+    array.push(out, try str.slice(token, plain, length - 1))
+    return ok(array.join(out, ""))
 }

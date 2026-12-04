@@ -1,50 +1,73 @@
 import build_options
+import paths
 import projects
 import std.fs
-import std.list
+import std.array
 import std.process
 
-public result<i32> execute(strings args, string mode, string path, strings flags) {
-    if (list.len(args) < 5) { return error("expected SOURCE OUTPUT SDK [CXX ...]") }
-    string output = try list.get(args, 3)
-    string sdk = try list.get(args, 4)
+public result<i32> execute(strings args, string mode, strings flags) {
+    u64 length = array.len(args)
+    mut u64 end = length
+    if (mode == "run") {
+        end = 2
+        while (end < length && try array.get(args, end) != "--") { end++ }
+    }
+    bool windows = try build_options.windows_target(flags, process.windows())
+    if ((mode == "llvm" || mode == "bootstrap") && end < 4) {
+        return error("expected source and output paths")
+    }
+    mut string path = "ion.json"
+    if (end > 2) { path = try array.get(args, 2) }
+    mut string output = "build/ion-out"
+    if (end > 3) { output = try array.get(args, 3) }
+    else if (windows) { output = output + ".exe" }
+    mut string sdk = ""
+    if (end > 4) { sdk = try array.get(args, 4) }
+    else { sdk = try paths.directory(try process.executable()) }
     string code = try projects.translate(path)
+    if (end <= 3) { try fs.mkdir_all("build") }
     string tmp = try fs.temp_text(code)
-    strings cmd = list.new()
+    strings cmd = array.new()
     mut u64 j = 5
-    while (j < list.len(args)) {
-        string arg = try list.get(args, j)
-        if (mode == "run" && arg == "--") { j++; break }
-        list.push(cmd, arg)
+    while (j < end) {
+        array.push(cmd, try array.get(args, j))
         j++
     }
-    if (list.len(cmd) == 0) { list.push(cmd, "clang++") }
+    if (array.len(cmd) == 0) {
+        if (process.windows()) {
+            array.push(cmd, "zig")
+            array.push(cmd, "c++")
+        } else { array.push(cmd, "clang++") }
+    }
     mut u64 f = 0
-    while (f < list.len(flags)) { list.push(cmd, try list.get(flags, f)); f++ }
-    list.push(cmd, "-std=c++17")
-    list.push(cmd, "-I")
-    list.push(cmd, sdk)
+    while (f < array.len(flags)) { array.push(cmd, try array.get(flags, f)); f++ }
+    array.push(cmd, "-std=c++17")
+    array.push(cmd, "-fwrapv")
+    array.push(cmd, "-Werror=return-type")
+    array.push(cmd, "-I")
+    array.push(cmd, sdk)
     if (mode == "llvm") {
-        list.push(cmd, "-S")
-        list.push(cmd, "-emit-llvm")
+        array.push(cmd, "-S")
+        array.push(cmd, "-emit-llvm")
     }
-    list.push(cmd, "-x")
-    list.push(cmd, "c++")
-    list.push(cmd, "-")
+    array.push(cmd, "-x")
+    array.push(cmd, "c++")
+    array.push(cmd, "-")
     if (mode != "llvm") {
-        list.push(cmd, "-x")
-        list.push(cmd, "none")
-        list.push(cmd, sdk + "/runtime.o")
-        if (try build_options.windows_target(flags, process.windows())) { list.push(cmd, "-lshell32") }
+        array.push(cmd, "-x")
+        array.push(cmd, "none")
+        array.push(cmd, sdk + "/runtime.o")
+        if (windows) { array.push(cmd, "-lshell32") }
     }
-    list.push(cmd, "-o")
-    list.push(cmd, output)
+    array.push(cmd, "-o")
+    array.push(cmd, output)
     i32 status = try process.run_input(cmd, tmp)
     if (status != 0 || mode != "run") { return ok(status) }
-    strings command = list.new()
-    list.push(command, try fs.canonical(output))
-    while (j < list.len(args)) {
-        list.push(command, try list.get(args, j))
+    strings command = array.new()
+    array.push(command, try fs.canonical(output))
+    j = end + 1
+    while (j < length) {
+        array.push(command, try array.get(args, j))
         j++
     }
     return process.run(command)

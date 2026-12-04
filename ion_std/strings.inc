@@ -90,3 +90,27 @@ void ion_from_scalar(Read *out, int32_t cp) {
     s->bytes[0] = (unsigned char)(cp | (n == 1 ? 0 : n == 2 ? 192 : n == 3 ? 224 : 240));
     out->value = s;
 }
+
+int ion_starts_with(Text *s, Text *prefix) {
+    return prefix->header.len <= s->header.len && !memcmp(s->bytes, prefix->bytes, prefix->header.len);
+}
+
+int ion_ends_with(Text *s, Text *suffix) {
+    return suffix->header.len <= s->header.len &&
+        !memcmp(s->bytes + s->header.len - suffix->header.len, suffix->bytes, suffix->header.len);
+}
+
+int ion_contains(Text *s, Text *needle) {
+    if (!needle->header.len) return 1;
+    if (needle->header.len > s->header.len) return 0;
+    size_t count = s->header.len - needle->header.len + 1;
+    const unsigned char *start = s->bytes;
+    while (count) {
+        const unsigned char *match = memchr(start, needle->bytes[0], count);
+        if (!match) return 0;
+        if (!memcmp(match, needle->bytes, needle->header.len)) return 1;
+        count -= (size_t)(match - start) + 1;
+        start = match + 1;
+    }
+    return 0;
+}

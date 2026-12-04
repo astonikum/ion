@@ -1,5 +1,5 @@
 import json_text
-import std.list
+import std.array
 import std.str
 
 result<string> hex_digit(i32 value) {
@@ -11,21 +11,21 @@ result<string> hex_digit(i32 value) {
 }
 
 result<i32> byte_escape(strings out, i32 byte) {
-    list.push(out, "\\x" + try hex_digit(byte / 16) + try hex_digit(byte % 16))
+    array.push(out, "\\x" + try hex_digit(byte / 16) + try hex_digit(byte % 16))
     return ok(0)
 }
 
 public result<string> quoted(string token) {
     string decoded = try json_text.decode(token)
-    strings out = list.new()
-    list.push(out, "\"")
+    strings out = array.new()
+    array.push(out, "\"")
     mut u64 i = 0
     while (i < str.byte_len(decoded)) {
         try byte_escape(out, str.byte_at(decoded, i))
         i++
     }
-    list.push(out, "\"s")
-    return ok(list.join(out, ""))
+    array.push(out, "\"s")
+    return ok(array.join(out, ""))
 }
 
 string limit(string kind, bool negative) {

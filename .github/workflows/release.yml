@@ -30,7 +30,9 @@ jobs:
         run: |
           printf 'from ion_cli import main\nraise SystemExit(main())\n' > release_entry.py
           python -m PyInstaller --onefile --name ion --add-data 'ion.py:.' --add-data 'ion_packages.py:.' --add-data 'ion_std/__init__.py:ion_std' --collect-data ion_std release_entry.py
-          mv dist/ion$([[ "$RUNNER_OS" == Windows ]] && echo .exe) dist/${{ matrix.asset }}
+          suffix=""
+          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
+          mv "dist/ion$suffix" "dist/${{ matrix.asset }}"
       - name: Install native test toolchain
         run: |
           python -m pip install ziglang==0.14.1
@@ -43,20 +45,104 @@ jobs:
           printf 'import std.io\ni32 main() { io.println("ready"); return 0 }\n' > src/main.ion
           "$compiler" run > output.txt
           tr -d '\r' < output.txt | grep -Fx ready
-      - name: Test native project dependency resolution
-        run: python -m unittest -q test_bootstrap_projects
-      - name: Build verified self-hosted compiler and native SDK
-        env:
-          ASSET: ${{ matrix.asset }}
-        run: python -m bootstrap.build "dist/${ASSET%.exe}-bootstrap"
+      - name: Test native compilation and project dependency resolution
+        run: python -m unittest -q test_bootstrap test_bootstrap_projects
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.asset }}
+          name: package-legacy-${{ matrix.asset }}
           path: dist/*
+
+  seed:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate the first compiler with the previous native release
+        run: |
+          curl -fsSL --retry 3 https://github.com/astonikum/ion/releases/download/v0.1.0-bootstrap.2/ion-linux-x86_64-bootstrap.zip -o seed.zip
+          echo '3ba45a35039941314c7b057cec31d0030a5d3f7955fdc3bc531aa4d9ea8cbf01  seed.zip' | sha256sum --check
+          unzip -q seed.zip -d seed
+          chmod +x seed/ion-bootstrap
+          seed/ion-bootstrap compile ion.json > compiler.cpp
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiler-source
+          path: compiler.cpp
+          retention-days: 1
+
+  native:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: linux-x86_64
+          - os: ubuntu-22.04-arm
+            target: linux-arm64
+          - os: macos-15-intel
+            target: macos-x86_64
+          - os: macos-15
+            target: macos-arm64
+          - os: windows-2022
+            target: windows-x86_64
+            zig_arch: x86_64
+            zig_sha: 554f5378228923ffd558eac35e21af020c73789d87afeabf4bfd16f2e6feed2c
+          - os: windows-11-arm
+            target: windows-arm64
+            zig_arch: aarch64
+            zig_sha: b5aac0ccc40dd91e8311b1f257717d8e3903b5fefb8f659de6d65a840ad1d0e7
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiler-source
+      - name: Install Zig on Windows
+        if: runner.os == 'Windows'
+        env:
+          ZIG_ARCH: ${{ matrix.zig_arch }}
+          ZIG_SHA: ${{ matrix.zig_sha }}
+        run: |
+          zig_dir="zig-${ZIG_ARCH}-windows-0.14.1"
+          curl -fsSL --retry 3 "https://ziglang.org/download/0.14.1/$zig_dir.zip" -o zig.zip
+          echo "$ZIG_SHA  zig.zip" | sha256sum --check
+          unzip -q zig.zip
+          cygpath -w "$PWD/$zig_dir" >> "$GITHUB_PATH"
+      - name: Build and verify native ion
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir dist
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            ./bootstrap/build.sh dist/ion zig c++ < compiler.cpp
+          else
+            ./bootstrap/build.sh dist/ion < compiler.cpp
+          fi
+          mkdir -p smoke/src
+          printf '{"name":"smoke"}\n' > smoke/ion.json
+          printf 'import std.io\ni32 main() { io.println("ready"); return 0 }\n' > smoke/src/main.ion
+          (
+            cd smoke
+            if [[ "$RUNNER_OS" == Windows ]]; then
+              ../dist/ion/ion.exe run > output.txt
+            else
+              ../dist/ion/ion run > output.txt
+            fi
+            tr -d '\r' < output.txt | grep -Fx ready
+          )
+          cd dist/ion
+          cmake -E tar cf "../ion-$TARGET.zip" --format=zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-native-${{ matrix.target }}
+          path: dist/*.zip
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: build
+    needs: [build, native]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -64,15 +150,25 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: assets
+          pattern: package-*
           merge-multiple: true
       - name: Publish binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          for platform in linux macos windows; do
+            for arch in x86_64 arm64; do
+              archive="assets/ion-$platform-$arch.zip"
+              if [[ ! -s "$archive" ]]; then
+                echo "::error::Missing release archive: $archive"
+                exit 1
+              fi
+            done
+          done
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             flags=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'The standalone ion CLI builds projects with Clang or Zig on PATH. The bootstrap ZIP contains the experimental self-hosted compiler, native SDK and usage instructions. Its supported language subset is documented in the included README.'
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Choose the ZIP for your operating system and CPU: Linux, macOS, or Windows on x86_64 or arm64. Each ZIP includes the self-hosted compiler, native SDK, and usage instructions. Use Clang on Linux or macOS and Zig on Windows. The standalone Linux and Windows x86_64 binaries provide the Python-based compiler for compatibility.'
           fi

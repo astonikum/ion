@@ -1,5 +1,20 @@
+# ION and release build output
 /build/
 /.ion/
-__pycache__/
-*.egg-info/
 /working/
+/dist/
+/smoke/
+/release_entry.py
+/ion.spec
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+.venv/
+.pytest_cache/
+
+# Desktop metadata
+.DS_Store
+Thumbs.db

@@ -2,7 +2,8 @@ import arrays
 import branches
 import lexer
 import literals
-import std.list
+import std.array
+import std.stack
 import std.str
 
 bool ends_statement(string token) {
@@ -13,7 +14,7 @@ bool ends_statement(string token) {
 
 result<string> spelling(string token) {
     if (token == "public" || token == "mut") { return ok("") }
-    if (token == "if" || token == "else" || token == "while" || token == "return" ||
+    if (token == "if" || token == "else" || token == "while" || token == "for" || token == "return" ||
         token == "true" || token == "false" || token == "bool" || token == "void" ||
         token == "continue" || token == "break") { return ok(token) }
     if (token == "[") { return ok(".at(") }
@@ -37,11 +38,33 @@ result<string> spelling(string token) {
     return error("unsupported token: " + token)
 }
 
+result<u64> foreach_header(string source, u64 offset, strings out) {
+    u64 open = try branches.next_word(source, offset)
+    if (str.byte_at(source, open) != 40) { return error("expected ( after foreach") }
+    u64 type_start = try branches.next_word(source, open + 1)
+    u64 type_end = lexer.end_of_token(source, type_start)
+    string kind = try str.slice(source, type_start, type_end)
+    if (!arrays.scalar_type(kind)) { return error("expected foreach element type") }
+    u64 name_start = try branches.next_word(source, type_end)
+    if (!lexer.letter(str.byte_at(source, name_start))) { return error("expected foreach binding") }
+    u64 name_end = lexer.end_of_token(source, name_start)
+    string name = try str.slice(source, name_start, name_end)
+    u64 in_start = try branches.next_word(source, name_end)
+    u64 in_end = lexer.end_of_token(source, in_start)
+    if (try str.slice(source, in_start, in_end) != "in") { return error("expected in after foreach binding") }
+    string typ = try spelling(kind)
+    array.push(out, "for (" + typ + " ion_" + name + " : ion_foreach<" + typ + ">(")
+    return ok(in_end)
+}
+
 public result<string> translate(string source) {
-    strings out = list.new()
-    strings declarations = list.new()
-    strings blocks = list.new()
+    strings out = array.new()
+    strings declarations = array.new()
+    auto blocks = stack.new()
     mut i32 depth = 0
+    mut i32 parens = 0
+    mut i32 foreach_depth = 0
+    mut bool foreach_range = false
     mut i32 switch_parens = 0
     mut bool switch_block = false
     mut bool params = false
@@ -67,10 +90,24 @@ public result<string> translate(string source) {
             if (word == ";") { importing = false }
             continue
         }
-        if (!aggregate && (newline || word == "}") && ends_statement(prev) && word != "{" && word != ";") {
-            list.push(out, ";")
+        if (parens == 0 && !aggregate && (newline || word == "}") && ends_statement(prev) && word != "{" && word != ";") {
+            array.push(out, ";")
         }
-        mut string code = try spelling(word)
+        if (word == "foreach") {
+            i = try foreach_header(source, i, out)
+            parens++
+            foreach_depth = parens
+            foreach_range = false
+            prev = "("
+            newline = false
+            continue
+        }
+        mut string code = ""
+        if (word == ".." && foreach_depth > 0 && parens == foreach_depth) {
+            if (foreach_range) { return error("expected one foreach range separator") }
+            foreach_range = true
+            code = ").until("
+        } else { code = try spelling(word) }
         if (word == "-" && (!ends_statement(prev) || prev == "return")) {
             mut u64 next = i
             while (str.byte_at(source, next) == 32 || str.byte_at(source, next) == 9) { next++ }
@@ -81,16 +118,39 @@ public result<string> translate(string source) {
                 i = last
             }
         }
-        if (depth > 0 && arrays.scalar_type(word)) {
-            u64 after = try arrays.declaration(source, i, word, out)
-            if (after > i) { code = ""; i = after }
+        if (arrays.scalar_type(word)) {
+            u64 bracket = try branches.next_word(source, i)
+            if (str.byte_at(source, bracket) == 91) {
+                u64 first = try branches.next_word(source, bracket + 1)
+                u64 end = try arrays.length_end(source, first)
+                u64 close = try branches.next_word(source, end)
+                if (str.byte_at(source, close) != 93) { return error("expected ]") }
+                code = try arrays.fixed_type(word, try str.slice(source, first, end))
+                i = close + 1
+            } else if (depth > 0) {
+                u64 after = try arrays.declaration(source, i, word, out)
+                if (after > i) { code = ""; i = after }
+            }
+        }
+        if (word == "arrays" || word == "maps" || word == "heaps" || word == "stacks") {
+            u64 next = try branches.next_word(source, i)
+            if (str.byte_at(source, next) == 60) { code = "::ion_std::" + code }
         }
         if (depth == 0 && word != "{") {
-            list.push(declarations, code)
+            array.push(declarations, code)
             if (word == "(") { params = true }
             if (word == "result" && !params) { returns_result = true }
         }
         if (word == "try" && !returns_result) { return error("try requires a result-returning function") }
+        if (word == "(") { parens++ }
+        if (word == ")") {
+            if (foreach_depth > 0 && parens == foreach_depth) {
+                if (foreach_range) { code = "))" }
+                else { code = ").get())" }
+                foreach_depth = 0
+            }
+            parens--
+        }
         if (word == "(" && (prev == "switch" || switch_parens > 0)) {
             switch_parens++
             if (prev == "switch") { code = "(auto choice =" }
@@ -108,9 +168,9 @@ public result<string> translate(string source) {
             }
         }
         if (word == "case" || word == "default") {
-            string block = try list.pop(blocks)
+            string block = try stack.pop(blocks)
             if (block != "switch" && block != "arm" && block != "ok_arm" && block != "error_arm" && block != "both") { return error("case outside switch") }
-            if (block != "switch") { list.push(out, "break; }") }
+            if (block != "switch") { array.push(out, "break; }") }
             mut string arm = "arm"
             if (word == "case") {
                 u64 after = try branches.result_case(source, i, out)
@@ -126,26 +186,26 @@ public result<string> translate(string source) {
                 }
             }
             if (arm == "arm" && block != "arm" && block != "switch") { return error("mixed switch cases") }
-            list.push(blocks, arm)
+            stack.push(blocks, arm)
         }
         if (word == "{") {
             if (depth == 0) {
                 if (prev != ")") { return error("expected a function definition") }
-                list.push(declarations, ";")
+                array.push(declarations, ";")
                 if (returns_result) { code = "try {" }
             }
-            if (prev == "=") { list.push(blocks, "array"); aggregate = true }
-            else if (switch_block) { list.push(blocks, "switch"); switch_block = false }
-            else { list.push(blocks, "block") }
+            if (prev == "=") { stack.push(blocks, "array"); aggregate = true }
+            else if (switch_block) { stack.push(blocks, "switch"); switch_block = false }
+            else { stack.push(blocks, "block") }
             depth++
         }
         if (word == "}") {
             depth--
             if (depth < 0) { return error("unexpected closing brace") }
-            string block = try list.pop(blocks)
-            if (block == "arm") { list.push(out, "break; }") }
+            string block = try stack.pop(blocks)
+            if (block == "arm") { array.push(out, "break; }") }
             if (block == "ok_arm" || block == "error_arm") { return error("missing result case") }
-            if (block == "both") { list.push(out, "break; } default: std::abort();") }
+            if (block == "both") { array.push(out, "break; } default: std::abort();") }
             if (block == "array") { aggregate = false; code = "};" }
             if (depth == 0) {
                 if (returns_result) { code = "} catch (const ion_failure& failure) { return failure; }" }
@@ -153,12 +213,12 @@ public result<string> translate(string source) {
                 returns_result = false
             }
         }
-        list.push(out, code)
-        if (word == "}" || word == ";" || newline) { list.push(out, "\n") }
+        array.push(out, code)
+        if (word == "}" || word == ";" || newline) { array.push(out, "\n") }
         prev = word
         if (word == "-" && i > end) { prev = "0" }
         newline = false
     }
     if (depth != 0) { return error("unterminated function") }
-    return ok(list.join(declarations, " ") + "\n" + list.join(out, " "))
+    return ok(array.join(declarations, " ") + "\n" + array.join(out, " "))
 }

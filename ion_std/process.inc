@@ -14,7 +14,7 @@ void ion_init_args(int argc, char **argv) {
 }
 
 Strings *ion_args(void) {
-    Strings *args = ion_list_new();
+    Strings *args = ion_args_new();
 #ifdef _WIN32
     int count;
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
@@ -24,14 +24,14 @@ Strings *ion_args(void) {
         if (!n) abort();
         Text *arg = text((size_t)n - 1);
         WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, wide[i], -1, (char *)arg->bytes, n, NULL, NULL);
-        ion_list_push(args, arg);
+        ion_args_push(args, arg);
     }
     LocalFree(wide);
 #else
     for (int i = 0; i < arg_count; ++i) {
         size_t n = strlen(arg_values[i]);
         if (!valid((unsigned char *)arg_values[i], n)) abort();
-        ion_list_push(args, from(arg_values[i]));
+        ion_args_push(args, from(arg_values[i]));
     }
 #endif
     return args;
@@ -66,11 +66,11 @@ static FILE *open_file(Text *path, int writing);
 
 static void run(ExitStatus *out, Strings *args, Text *input) {
     *out = (ExitStatus){0};
-    if (!args->count || !args->items[0]->header.len) goto failed;
+    if (!args->count || !as_text(args->items[0])->header.len) goto failed;
     if (input && memchr(input->bytes, 0, input->header.len)) goto failed;
     char **argv = allocate((args->count + 1) * sizeof *argv);
     for (size_t i = 0; i < args->count; ++i) {
-        Text *arg = args->items[i];
+        Text *arg = as_text(args->items[i]);
         if (memchr(arg->bytes, 0, arg->header.len)) { free(argv); goto failed; }
         argv[i] = (char *)arg->bytes;
     }

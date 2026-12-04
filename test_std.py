@@ -29,6 +29,14 @@ class StandardLibraryTests(unittest.TestCase):
             self.assertEqual(invalid.returncode, 1)
             self.assertEqual(invalid.stdout.strip(), b'Invalid UTF-8')
 
+    def test_collection_type_errors(self):
+        for source in ('i32 main(){maps<f32, string> m; return 0}',
+                       'i32 main(){arrays<i32, string> a; return 0}',
+                       'i32 main(){i32[2147483648] a; return 0}',
+                       'i32 main(){i32[1] a = {1}; a[0] = 2; return 0}'):
+            with self.subTest(source=source), self.assertRaises(Error):
+                Compiler(source).compile()
+
     def test_type_errors(self):
         for source in ('i32 main(){return try ok(1)}',
                        'result<void> bad(){try 1\nreturn ok()}',

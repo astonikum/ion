@@ -1,6 +1,7 @@
 import branches
 import lexer
-import std.list
+import literals
+import std.array
 import std.str
 
 public bool scalar_type(string word) {
@@ -10,6 +11,20 @@ public bool scalar_type(string word) {
         word == "f32" || word == "f64"
 }
 
+public result<u64> length_end(string source, u64 first) {
+    u64 end = lexer.end_of_token(source, first)
+    mut u64 i = first
+    while (i < end && lexer.digit(str.byte_at(source, i))) { i++ }
+    if (i == first || i != end) { return error("expected fixed array length") }
+    return ok(end)
+}
+
+public result<string> fixed_type(string kind, string count) {
+    mut string typ = "ion_" + kind
+    if (kind == "bool") { typ = "bool" }
+    return ok("std::array<" + typ + "," + try literals.number(count + "i32", false) + ">")
+}
+
 public result<u64> declaration(string source, u64 offset, string kind, strings out) {
     u64 name = try branches.next_word(source, offset)
     if (!lexer.letter(str.byte_at(source, name))) { return ok(offset) }
@@ -17,14 +32,11 @@ public result<u64> declaration(string source, u64 offset, string kind, strings o
     u64 bracket = try branches.next_word(source, last)
     if (str.byte_at(source, bracket) != 91) { return ok(offset) }
     u64 first = try branches.next_word(source, bracket + 1)
-    if (!lexer.digit(str.byte_at(source, first))) { return error("expected fixed array length") }
-    u64 end = lexer.end_of_token(source, first)
+    u64 end = try length_end(source, first)
     u64 close = try branches.next_word(source, end)
     if (str.byte_at(source, close) != 93) { return error("expected ]") }
     string count = try str.slice(source, first, end)
     string var = try str.slice(source, name, last)
-    mut string typ = "ion_" + kind
-    if (kind == "bool") { typ = "bool" }
-    list.push(out, "std::array<" + typ + "," + count + "> ion_" + var)
+    array.push(out, try fixed_type(kind, count) + " ion_" + var)
     return ok(close + 1)
 }

@@ -3,7 +3,7 @@ import std.io
 import std.str
 import std.fs
 import std.process
-import std.list
+import std.array
 import lexer
 import projects
 import build_task
@@ -32,20 +32,25 @@ result<i32> scan(string source) {
 
 public result<i32> run_cli() {
     strings raw = process.args()
-    if (list.len(raw) < 2) { return error("usage: ion-bootstrap tokens|compile|build|run|llvm|bootstrap SOURCE") }
-    string mode = try list.get(raw, 1)
-    strings flags = list.new()
-    strings args = try build_options.parse(raw, mode, flags)
-    if (list.len(args) < 3) { return error("expected source path") }
-    string path = try list.get(args, 2)
-    if (mode == "tokens") { return scan(try fs.read_text(path)) }
-    if (mode == "compile") {
-        string code = try projects.translate(path)
-        io.print(code)
+    if (array.len(raw) < 2) { return error("expected a command; see ion --help") }
+    string mode = try array.get(raw, 1)
+    if (mode == "--help" || mode == "-h") {
+        io.println("usage: ion tokens|compile SOURCE")
+        io.println("       ion build|run [SOURCE [OUTPUT [SDK [CXX ...]]]]")
+        io.println("       ion llvm|bootstrap SOURCE OUTPUT [SDK [CXX ...]]")
+        io.println("build options: --profile debug|release and --target TRIPLE")
+        io.println("program arguments for run follow --")
         return ok(0)
     }
+    strings flags = array.new()
+    strings args = try build_options.parse(raw, mode, flags)
     if (mode == "build" || mode == "run" || mode == "llvm" || mode == "bootstrap") {
-        return build_task.execute(args, mode, path, flags)
+        return build_task.execute(args, mode, flags)
     }
-    return error("unknown command")
+    if (mode != "tokens" && mode != "compile") { return error("unknown command") }
+    if (array.len(args) < 3) { return error("expected source path") }
+    string path = try array.get(args, 2)
+    if (mode == "tokens") { return scan(try fs.read_text(path)) }
+    io.print(try projects.translate(path))
+    return ok(0)
 }

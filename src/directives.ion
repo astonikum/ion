@@ -1,6 +1,6 @@
 import branches
 import lexer
-import std.list
+import std.array
 import std.str
 
 // Parts contains the qualified name followed by its local binding.
@@ -11,7 +11,7 @@ public result<u64> parse(string s, u64 offset, strings parts) {
         if (!lexer.letter(str.byte_at(s, i))) { return error("expected module identifier") }
         u64 end = lexer.end_of_token(s, i)
         last = try str.slice(s, i, end)
-        list.push(parts, last)
+        array.push(parts, last)
         i = end
         u64 next = try branches.next_word(s, i)
         if (str.byte_at(s, next) != 46) { break }
@@ -29,23 +29,32 @@ public result<u64> parse(string s, u64 offset, strings parts) {
             i = tail
         }
     }
-    list.push(parts, last)
+    array.push(parts, last)
     return ok(i)
 }
 
 public result<string> binding(string kind, strings parts) {
-    string first = try list.get(parts, 0)
-    u64 count = list.len(parts) - 1
-    string alias = try list.get(parts, count)
+    string first = try array.get(parts, 0)
+    u64 count = array.len(parts) - 1
+    string alias = try array.get(parts, count)
     mut u64 i = 0
     if (first == "std" && count > 1) { i = 1 }
-    strings names = list.new()
+    strings names = array.new()
     while (i < count) {
-        list.push(names, "ion_" + try list.get(parts, i))
+        array.push(names, "ion_" + try array.get(parts, i))
         i++
     }
-    string target = list.join(names, "::")
-    if (kind == "use") { return ok("inline constexpr auto& ion_" + alias + " = " + target + ";") }
+    string target = array.join(names, "::")
+    if (kind == "use") {
+        if (first != "std") { return ok("inline constexpr auto& ion_" + alias + " = " + target + ";") }
+        string name = try array.get(parts, count - 1)
+        if (name == alias) { return ok("using " + target + ";") }
+        if (name == "new") {
+            return ok("template<class... T> auto ion_" + alias + "() { return " + target + "<T...>(); }")
+        }
+        return ok("template<class... A> decltype(auto) ion_" + alias +
+                  "(A&&... args) { return " + target + "(std::forward<A>(args)...); }")
+    }
     if (target == "ion_" + alias) { return ok("") }
     return ok("namespace ion_" + alias + " = " + target + ";")
 }

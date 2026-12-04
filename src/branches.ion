@@ -1,5 +1,5 @@
 import lexer
-import std.list
+import std.array
 import std.str
 
 public result<u64> next_word(string source, u64 start) {
@@ -34,12 +34,12 @@ public result<u64> result_case(string source, u64 start, strings out) {
     u64 colon = try next_word(source, close + 1)
     if (str.byte_at(source, colon) != 58) { return error("expected : in result case") }
     if (kind == "ok") {
-        list.push(out, "case 1: {")
-        if (name != "") { list.push(out, "auto ion_" + name + " = ~choice;") }
+        array.push(out, "case 1: {")
+        if (name != "") { array.push(out, "auto ion_" + name + " = ~choice;") }
     }
     else {
         if (name == "") { return error("expected an error binding") }
-        list.push(out, "case 0: { auto ion_" + name + " = choice.error();")
+        array.push(out, "case 0: { auto ion_" + name + " = choice.error();")
     }
     return ok(colon + 1)
 }

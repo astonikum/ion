@@ -32,7 +32,22 @@ i32 main() {
     string s = "\u0000\ud83c\udf0d"
     if (str.byte_len(s) != 5u64) { return 1 }
     mut i32 n = 0
-    while(n < 7) { n++ }
+    for (mut i32 i = 0;
+         i < 10;
+         i++) {
+        if (i < 3) { continue }
+        n++
+    }
+    i32[2] increments = {2, 1}
+    foreach (i32 part in increments) { n += part }
+    mut i32 stop = 5
+    foreach (i32 part in 2..stop) {
+        stop = 2
+        n -= 1
+    }
+    foreach (i32 part in 5..2) { return 1 }
+    mut i32 max = 2147483647
+    if (max + 1 != -2147483648) { return 1 }
     return times_six(n)
 }
 i32 times_six(i32 n) { return n * 006i32 }
