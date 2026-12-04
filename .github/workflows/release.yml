@@ -8,69 +8,7 @@ permissions:
   contents: read
 
 jobs:
-  build:
-    strategy:
-      matrix:
-        include:
-          - os: ubuntu-22.04
-            asset: ion-linux-x86_64
-          - os: windows-2022
-            asset: ion-windows-x86_64.exe
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m pip install pyinstaller==6.14.2
-      - name: Package compiler with runtime and cache fingerprint inputs
-        run: |
-          printf 'from ion_cli import main\nraise SystemExit(main())\n' > release_entry.py
-          python -m PyInstaller --onefile --name ion --add-data 'ion.py:.' --add-data 'ion_packages.py:.' --add-data 'ion_std/__init__.py:ion_std' --collect-data ion_std release_entry.py
-          suffix=""
-          if [[ "$RUNNER_OS" == Windows ]]; then suffix=.exe; fi
-          mv "dist/ion$suffix" "dist/${{ matrix.asset }}"
-      - name: Install native test toolchain
-        run: |
-          python -m pip install ziglang==0.14.1
-          python -c "import os,pathlib,ziglang; print(pathlib.Path(ziglang.__file__).parent, file=open(os.environ['GITHUB_PATH'], 'a', encoding='utf-8'))"
-      - name: Compile and run with the packaged CLI
-        run: |
-          compiler="$PWD/dist/${{ matrix.asset }}"
-          mkdir -p smoke/src && cd smoke
-          echo '{"name":"smoke","entry":"src/main.ion"}' > ion.json
-          printf 'import std.io\ni32 main() { io.println("ready"); return 0 }\n' > src/main.ion
-          "$compiler" run > output.txt
-          tr -d '\r' < output.txt | grep -Fx ready
-      - name: Test native compilation and project dependency resolution
-        run: python -m unittest -q test_bootstrap test_bootstrap_projects
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-legacy-${{ matrix.asset }}
-          path: dist/*
-
-  seed:
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Generate the first compiler with the previous native release
-        run: |
-          curl -fsSL --retry 3 https://github.com/astonikum/ion/releases/download/v0.1.0-bootstrap.2/ion-linux-x86_64-bootstrap.zip -o seed.zip
-          echo '3ba45a35039941314c7b057cec31d0030a5d3f7955fdc3bc531aa4d9ea8cbf01  seed.zip' | sha256sum --check
-          unzip -q seed.zip -d seed
-          chmod +x seed/ion-bootstrap
-          seed/ion-bootstrap compile ion.json > compiler.cpp
-      - uses: actions/upload-artifact@v4
-        with:
-          name: compiler-source
-          path: compiler.cpp
-          retention-days: 1
-
   native:
-    needs: seed
     strategy:
       fail-fast: false
       matrix:
@@ -97,9 +35,6 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: compiler-source
       - name: Install Zig on Windows
         if: runner.os == 'Windows'
         env:
@@ -117,9 +52,9 @@ jobs:
         run: |
           mkdir dist
           if [[ "$RUNNER_OS" == Windows ]]; then
-            ./bootstrap/build.sh dist/ion zig c++ < compiler.cpp
+            ./bootstrap/build.sh dist/ion zig cc
           else
-            ./bootstrap/build.sh dist/ion < compiler.cpp
+            ./bootstrap/build.sh dist/ion
           fi
           mkdir -p smoke/src
           printf '{"name":"smoke"}\n' > smoke/ion.json
@@ -142,7 +77,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build, native]
+    needs: native
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -150,7 +85,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: assets
-          pattern: package-*
+          pattern: package-native-*
           merge-multiple: true
       - name: Publish binaries
         env:
@@ -170,5 +105,5 @@ jobs:
           else
             flags=()
             if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease --latest=false); fi
-            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Choose the ZIP for your operating system and CPU: Linux, macOS, or Windows on x86_64 or arm64. Each ZIP includes the self-hosted compiler, native SDK, and usage instructions. Use Clang on Linux or macOS and Zig on Windows. The standalone Linux and Windows x86_64 binaries provide the Python-based compiler for compatibility.'
+            gh release create "$GITHUB_REF_NAME" "${flags[@]}" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --notes 'Ion now emits LLVM IR directly. Use ion compile to inspect the IR or ion build --target to link a binary. Choose the ZIP for your operating system and CPU: Linux, macOS, or Windows on x86_64 or arm64. Each ZIP includes the self-hosted compiler, native SDK, and usage instructions. Use Clang on Linux or macOS and Zig on Windows.'
           fi

@@ -19,25 +19,36 @@ static void cleanup_files(void) {
     }
 }
 
-void ion_temp_text(Read *out, Text *content) {
+static void temp_file(Read *out, Text *content, const char *suffix) {
     *out = (Read){0};
     if (!temp_files && atexit(cleanup_files) != 0) goto failure;
     char *path;
     FILE *f;
 #ifdef _WIN32
-    wchar_t dir[MAX_PATH + 1], wide[MAX_PATH + 1];
+    wchar_t dir[MAX_PATH + 1], wide[MAX_PATH + 4];
     DWORD length = GetTempPathW(MAX_PATH + 1, dir);
     if (!length || length > MAX_PATH || !GetTempFileNameW(dir, L"ion", 0, wide)) goto failure;
+    if (*suffix) {
+        wchar_t named[MAX_PATH + 4];
+        size_t last = wcslen(wide);
+        size_t extension = strlen(suffix);
+        memcpy(named, wide, last * sizeof *wide);
+        for (size_t i = 0; i <= extension; ++i) named[last + i] = (unsigned char)suffix[i];
+        if (!MoveFileW(wide, named)) { DeleteFileW(wide); goto failure; }
+        memcpy(wide, named, (last + extension + 1) * sizeof *wide);
+    }
     int n = WideCharToMultiByte(CP_UTF8, 0, wide, -1, NULL, 0, NULL, NULL);
+    if (!n) { DeleteFileW(wide); goto failure; }
     path = allocate((size_t)n);
     WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, n, NULL, NULL);
     f = _wfopen(wide, L"wb");
 #else
     const char *dir = getenv("TMPDIR");
     if (!dir || !*dir) dir = "/tmp";
-    path = allocate(strlen(dir) + sizeof "/ion-XXXXXX");
-    sprintf(path, "%s/ion-XXXXXX", dir);
-    int fd = mkstemp(path);
+    size_t size = strlen(dir) + sizeof "/ion-XXXXXX" + strlen(suffix);
+    path = allocate(size);
+    snprintf(path, size, "%s/ion-XXXXXX%s", dir, suffix);
+    int fd = mkstemps(path, (int)strlen(suffix));
     if (fd < 0) { free(path); goto failure; }
     f = fdopen(fd, "wb");
     if (!f) close(fd);
@@ -53,4 +64,10 @@ void ion_temp_text(Read *out, Text *content) {
 failure:
     out->code = from("io");
     out->message = from("Cannot create temporary file");
+}
+
+void ion_temp_text(Read *out, Text *content) { temp_file(out, content, ""); }
+
+void ion_compiler_temp(Read *out, Text *content, int32_t ir) {
+    temp_file(out, content, ir ? ".ll" : ".o");
 }

@@ -3,72 +3,99 @@ import paths
 import projects
 import std.fs
 import std.array
+import std.compiler
+import std.os
 import std.process
+import std.str
+
+public result<u64> limit(strings args) {
+    mut u64 end = 2
+    while (end < array.len(args) && try array.get(args, end) != "--") { end++ }
+    return ok(end)
+}
+
+public result<string> output_path(strings args, u64 end, bool windows) {
+    if (end > 3) { return array.get(args, 3) }
+    if (windows) { return ok("build/ion-out.exe") }
+    return ok("build/ion-out")
+}
+
+bool host_target(string target) {
+    string arch = os.arch()
+    if (!str.starts_with(target, arch + "-") &&
+        !(arch == "aarch64" && str.starts_with(target, "arm64-"))) { return false }
+    string platform = os.platform()
+    if (platform == "macos") { return str.contains(target, "-apple-") }
+    if (platform == "linux") { return str.contains(target, "-linux") }
+    return str.contains(target, "-windows") || str.contains(target, "-mingw")
+}
+
+result<strings> toolchain(strings args, u64 end, string target, strings flags) {
+    strings cmd = array.new()
+    mut u64 i = 5
+    while (i < end) { array.push(cmd, try array.get(args, i)); i++ }
+    if (array.len(cmd) == 0) {
+        bool apple = os.platform() == "macos" && str.contains(target, "-apple-")
+        if (process.windows() || (target != "" && !apple &&
+            (!host_target(target) || str.contains(target, "-musl")))) {
+            array.push(cmd, "zig")
+            array.push(cmd, "cc")
+        } else { array.push(cmd, "clang") }
+    }
+    i = 0
+    while (i < array.len(flags)) { array.push(cmd, try array.get(flags, i)); i++ }
+    return ok(cmd)
+}
 
 public result<i32> execute(strings args, string mode, strings flags) {
-    u64 length = array.len(args)
-    mut u64 end = length
-    if (mode == "run") {
-        end = 2
-        while (end < length && try array.get(args, end) != "--") { end++ }
-    }
+    u64 end = try limit(args)
     bool windows = try build_options.windows_target(flags, process.windows())
     if ((mode == "llvm" || mode == "bootstrap") && end < 4) {
         return error("expected source and output paths")
     }
     mut string path = "ion.json"
     if (end > 2) { path = try array.get(args, 2) }
-    mut string output = "build/ion-out"
-    if (end > 3) { output = try array.get(args, 3) }
-    else if (windows) { output = output + ".exe" }
-    mut string sdk = ""
-    if (end > 4) { sdk = try array.get(args, 4) }
-    else { sdk = try paths.directory(try process.executable()) }
-    string code = try projects.translate(path)
-    if (end <= 3) { try fs.mkdir_all("build") }
-    string tmp = try fs.temp_text(code)
-    strings cmd = array.new()
-    mut u64 j = 5
-    while (j < end) {
-        array.push(cmd, try array.get(args, j))
-        j++
+    string output = try output_path(args, end, windows)
+    if (mode == "execute") {
+        strings command = array.new()
+        array.push(command, try fs.canonical(output))
+        mut u64 i = end + 1
+        while (i < array.len(args)) {
+            array.push(command, try array.get(args, i))
+            i++
+        }
+        return process.run(command)
     }
-    if (array.len(cmd) == 0) {
-        if (process.windows()) {
-            array.push(cmd, "zig")
-            array.push(cmd, "c++")
-        } else { array.push(cmd, "clang++") }
-    }
-    mut u64 f = 0
-    while (f < array.len(flags)) { array.push(cmd, try array.get(flags, f)); f++ }
-    array.push(cmd, "-std=c++17")
-    array.push(cmd, "-fwrapv")
-    array.push(cmd, "-Werror=return-type")
-    array.push(cmd, "-I")
-    array.push(cmd, sdk)
+
+    string ir = try projects.translate(path, mode != "llvm")
     if (mode == "llvm") {
-        array.push(cmd, "-S")
-        array.push(cmd, "-emit-llvm")
+        try fs.write_text(output, ir)
+        return ok(0)
     }
-    array.push(cmd, "-x")
-    array.push(cmd, "c++")
-    array.push(cmd, "-")
-    if (mode != "llvm") {
-        array.push(cmd, "-x")
-        array.push(cmd, "none")
-        array.push(cmd, sdk + "/runtime.o")
-        if (windows) { array.push(cmd, "-lshell32") }
+    if (end <= 3) { try fs.mkdir_all("build") }
+    mut string sdk = try paths.directory(try process.executable())
+    if (end > 4) { sdk = try array.get(args, 4) }
+    string target = try build_options.target(flags)
+    mut string runtime = sdk + "/runtime.o"
+    if (target != "" && end <= 4) {
+        runtime = try compiler.temporary("", false)
+        strings cc = try toolchain(args, end, target, flags)
+        array.push(cc, "-std=gnu11")
+        array.push(cc, "-c")
+        array.push(cc, sdk + "/ion_std/runtime.c")
+        array.push(cc, "-o")
+        array.push(cc, runtime)
+        i32 status = try process.run(cc)
+        if (status != 0) { return ok(status) }
     }
+    string input = try compiler.temporary(ir, true)
+    strings cmd = try toolchain(args, end, target, flags)
+    array.push(cmd, "-Wno-override-module")
+    array.push(cmd, input)
+    array.push(cmd, runtime)
+    if (windows) { array.push(cmd, "-lshell32") }
+    else { array.push(cmd, "-lm") }
     array.push(cmd, "-o")
     array.push(cmd, output)
-    i32 status = try process.run_input(cmd, tmp)
-    if (status != 0 || mode != "run") { return ok(status) }
-    strings command = array.new()
-    array.push(command, try fs.canonical(output))
-    j = end + 1
-    while (j < length) {
-        array.push(command, try array.get(args, j))
-        j++
-    }
-    return process.run(command)
+    return process.run(cmd)
 }

@@ -21,12 +21,13 @@ result<void> copy_line(string path) {
     return ok()
 }
 
-result<i32> missing() {
+result<int> missing() {
     string unused = try fs.read_text("absent.txt")
     return ok(1)
 }
 
-result<i32> run() {
+result<int> run() {
+    try numeric_types()
     try collections()
     try system_apis()
     switch(missing()) {
@@ -39,7 +40,7 @@ result<i32> run() {
     changed = changed + "🌍"
     io.println(str.len(changed))
     mut string items[2] = {changed, original}
-    mut i32 i = 0
+    mut int i = 0
     while(i < 1000) {
         items[1] = items[0] + "!"
         i++
@@ -62,7 +63,7 @@ result<i32> run() {
     return ok(0)
 }
 
-i32 main() {
+int main() {
     switch (array.get(process.args(), 1)) {
         case ok(arg): if (arg == "--ion-system-child") { return system_child() }
         case error(err): {}
@@ -74,10 +75,33 @@ i32 main() {
     }
 }
 
-i32[3] fixed(i32[3] items) {
-    mut i32[3] copy = items
+int[3] fixed(int[3] items) {
+    mut int[3] copy = items
     copy[0] += 2
     return copy
+}
+
+result<int> numeric_types() {
+    byte small = -128i8
+    ubyte octets[1] = {255u8}
+    short narrow = -32768i16
+    ushort wide = 65535u16
+    int number = -2147483648i32
+    uint count = 4294967295u32
+    long big = -9223372036854775808i64
+    ulong huge = 18446744073709551615u64
+    float fraction = 1.5f32
+    double precise = 1.0000000001f64
+    if (small != -128i8 || narrow != -32768i16 || number != -2147483648i32 ||
+        big != -9223372036854775808i64 || wide != 65535u16 ||
+        count != 4294967295u32 || huge != 18446744073709551615u64 ||
+        fraction != 1.5f32 || precise != 1.0000000001f64) {
+        return error("numeric types")
+    }
+    foreach (ubyte octet in octets) {
+        if (octet != 255u8) { return error("foreach numeric type") }
+    }
+    return ok(0)
 }
 
 result<arrays<bool>> switches() {
@@ -87,15 +111,15 @@ result<arrays<bool>> switches() {
     return ok(values)
 }
 
-result<i32> collections() {
-    i32[3] values = {1, 2, 3}
-    i32[3] changed = fixed(values)
-    i32[0] empty = {}
+result<int> collections() {
+    int[3] values = {1, 2, 3}
+    int[3] changed = fixed(values)
+    int[0] empty = {}
     if (values[0] != 1 || changed[0] != 3 || array.len(changed) != 3 || array.len(empty) != 0) {
         return error("fixed arrays")
     }
-    arrays<i32> numbers = make_array<i32>()
-    arrays<i32> alias = numbers
+    arrays<int> numbers = make_array<int>()
+    arrays<int> alias = numbers
     array.push(numbers, 1)
     array.push(alias, 3)
     try array.insert(numbers, 1, 2)
@@ -118,7 +142,7 @@ result<i32> collections() {
     stack.push(words, "second" + suffix())
     if (try stack.peek(words) != "second!" || try stack.pop(words) != "second!" ||
         try stack.pop(words) != "first") { return error("stack order") }
-    heaps<i64> priority = heap.new<i64>()
+    heaps<long> priority = heap.new<long>()
     heap.push(priority, 30)
     heap.push(priority, -4)
     heap.push(priority, 10)
@@ -126,14 +150,14 @@ result<i32> collections() {
     if (try peek(priority) != -4 || try heap.pop(priority) != -4 ||
         try heap.pop(priority) != 0 || try heap.pop(priority) != 10 ||
         try heap.pop(priority) != 30) { return error("heap order") }
-    heaps<f32> decimals = heap.new<f32>()
+    heaps<float> decimals = heap.new<float>()
     heap.push(decimals, math.sqrt(-1.0f32))
     heap.push(decimals, 2.5f32)
     if (try heap.pop(decimals) != 2.5f32 || !math.is_nan(try heap.pop(decimals))) {
         return error("floating heap")
     }
-    maps<i32, string> table = map.new<i32, string>()
-    mut i32 n = 0
+    maps<int, string> table = map.new<int, string>()
+    mut int n = 0
     while (n < 100) {
         map.set(table, n, "present" + suffix())
         n++
@@ -171,7 +195,7 @@ result<i32> collections() {
 
 string suffix() { return "!" }
 
-result<i32> system_apis() {
+result<int> system_apis() {
     string original = try process.cwd()
     string folder = path.join(original, "ion системные тесты")
     if (path.separator() != "/" && path.separator() != "\\") { return error("path separator") }
@@ -190,7 +214,7 @@ result<i32> system_apis() {
     try fs.rmdir(first)
     try process.chdir(folder)
     if (try fs.canonical(try process.cwd()) != try fs.canonical(folder)) { return error("cwd") }
-    arrays<u8> bytes = array.new<u8>()
+    arrays<ubyte> bytes = array.new<ubyte>()
     array.push(bytes, 0)
     array.push(bytes, 255)
     try fs.write_bytes("тест.bin", bytes)
@@ -198,7 +222,7 @@ result<i32> system_apis() {
     array.push(bytes, 10)
     try fs.append_bytes("тест.bin", bytes)
     if (!try fs.is_file("тест.bin") || try fs.size("тест.bin") != 3) { return error("file metadata") }
-    arrays<u8> contents = try fs.read_bytes("тест.bin")
+    arrays<ubyte> contents = try fs.read_bytes("тест.bin")
     if (array.len(contents) != 3 || try array.get(contents, 0) != 0u8 ||
         try array.get(contents, 1) != 255u8 || try array.get(contents, 2) != 10u8) {
         return error("binary round trip")
@@ -244,7 +268,7 @@ result<i32> system_apis() {
     if (os.platform() == "" || os.arch() == "" || os.cpu_count() == 0 ||
         (os.platform() == "windows") != process.windows()) { return error("OS information") }
     try os.hostname()
-    u64 before = try time.monotonic_ns()
+    ulong before = try time.monotonic_ns()
     try time.sleep_ms(2)
     if (try time.monotonic_ns() <= before || try time.unix_ms() <= 0) { return error("clocks") }
     if (io.is_terminal(-1)) { return error("invalid terminal stream") }
@@ -253,7 +277,7 @@ result<i32> system_apis() {
     return ok(0)
 }
 
-i32 system_child() {
+int system_child() {
     switch (env.get("ION_STD_SYSTEM_TEST")) {
         case ok(value): if (value == "значение") { return 42 }
                         return 2

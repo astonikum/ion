@@ -56,6 +56,7 @@ result<u64> value_end(string s, u64 start, u64 depth, strings fields) {
                 array.push(fields, key)
                 array.push(fields, try str.slice(s, i, last))
             }
+            if (depth == 0 && c == 91) { array.push(fields, try str.slice(s, i, last)) }
             i = space(s, last)
             if (str.byte_at(s, i) == stop) { return ok(i + 1) }
             if (str.byte_at(s, i) != 44) { return error("expected JSON comma or closing delimiter") }
@@ -76,16 +77,19 @@ result<u64> value_end(string s, u64 start, u64 depth, strings fields) {
     return number_end(s, start)
 }
 
-public result<strings> object(string s) {
+result<strings> collection(string s, i32 delimiter, string name) {
     mut u64 start = 0
     if (str.byte_at(s, 0) == 239 && str.byte_at(s, 1) == 187 && str.byte_at(s, 2) == 191) { start = 3 }
     start = space(s, start)
-    if (str.byte_at(s, start) != 123) { return error("expected JSON object") }
+    if (str.byte_at(s, start) != delimiter) { return error("expected JSON " + name) }
     strings fields = array.new()
     u64 end = try value_end(s, start, 0, fields)
     if (space(s, end) != str.byte_len(s)) { return error("trailing data after JSON object") }
     return ok(fields)
 }
+
+public result<strings> object(string s) { return collection(s, 123, "object") }
+public result<strings> items(string s) { return collection(s, 91, "array") }
 
 public result<string> field(strings fields, string key) {
     mut u64 i = array.len(fields)

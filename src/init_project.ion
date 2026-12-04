@@ -1,0 +1,55 @@
+import lexer
+import std.array
+import std.fs
+import std.io
+import std.path
+import std.process
+import std.str
+
+result<void> validate(string name) {
+    i32 first = str.byte_at(name, 0)
+    if ((!lexer.letter(first) && !lexer.digit(first)) || str.ends_with(name, ".")) {
+        return error("invalid project name: " + name)
+    }
+    mut string stem = ""
+    mut bool in_stem = true
+    mut u64 i = 0
+    while (i < str.byte_len(name)) {
+        mut i32 c = str.byte_at(name, i)
+        if (!lexer.letter(c) && !lexer.digit(c) && c != 45 && c != 46) {
+            return error("invalid project name: " + name)
+        }
+        if (c == 46) { in_stem = false }
+        if (in_stem) {
+            if (c >= 65 && c <= 90) { c += 32 }
+            stem = stem + try str.from_scalar(c)
+        }
+        i++
+    }
+    if (str.contains("|con|prn|aux|nul|com1|com2|com3|com4|com5|com6|com7|com8|com9|lpt1|lpt2|lpt3|lpt4|lpt5|lpt6|lpt7|lpt8|lpt9|",
+                     "|" + stem + "|")) { return error("invalid project name: " + name) }
+    return ok()
+}
+
+public result<i32> run(strings args) {
+    u64 length = array.len(args)
+    if (length > 4) { return error("usage: ion init [NAME [DIRECTORY]]") }
+    mut string name = ""
+    if (length > 2) { name = try array.get(args, 2) }
+    else {
+        try io.write_error("Project name: ")
+        name = try io.read_line()
+    }
+    try validate(name)
+    mut string parent = "."
+    if (length == 4) { parent = try array.get(args, 3) }
+    string folder = path.join(try fs.canonical(parent), name)
+    string source = path.join(folder, "src")
+    try fs.mkdir_new(folder)
+    try fs.mkdir_new(source)
+    try fs.write_text(path.join(source, "main.ion"), "int main() {\n    return 0\n}\n")
+    try fs.write_text(path.join(folder, "ion.json"),
+        "{\n    \"name\": \"" + name + "\",\n    \"entry\": \"src/main.ion\"\n}\n")
+    io.println(folder)
+    return ok(0)
+}

@@ -84,17 +84,20 @@ void ion_fs_size(U64Result *out, Text *path) {
     }
 }
 
-void ion_fs_mkdir(Status *out, Text *path) {
+static void make_directory(Status *out, Text *path, int existing_ok) {
     *out = (Status){0};
     PathChar *native = native_path(path);
     int error = !native ? EINVAL : file_mkdir(native) ? errno : 0;
     free_path(native);
-    if (error == EEXIST) {
+    if (error == EEXIST && existing_ok) {
         FileInfo info;
         if (!file_info(path, &info) && FILE_KIND(info.st_mode) == FILE_DIR) return;
     }
     if (error) failure(out, fs_error(error), "Cannot create directory");
 }
+
+void ion_fs_mkdir(Status *out, Text *path) { make_directory(out, path, 1); }
+void ion_fs_mkdir_new(Status *out, Text *path) { make_directory(out, path, 0); }
 
 void ion_fs_mkdir_all(Status *out, Text *path) {
     *out = (Status){0};

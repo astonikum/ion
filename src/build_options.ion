@@ -10,7 +10,7 @@ public result<strings> parse(strings raw, string mode, strings flags) {
     while (i < array.len(raw)) {
         string arg = try array.get(raw, i)
         i++
-        if (mode == "run" && arg == "--") { program_args = true }
+        if (arg == "--") { program_args = true }
         mut string key = arg
         mut u64 equals = 0
         while (equals < str.byte_len(arg) && str.byte_at(arg, equals) != 61) { equals++ }
@@ -25,7 +25,13 @@ public result<strings> parse(strings raw, string mode, strings flags) {
             i++
         }
         if (value == "" || str.byte_at(value, 0) == 45) { return error("expected value for " + key) }
-        if (key == "--target") { array.push(flags, "--target=" + value) }
+        if (key == "--target") {
+            mut u64 split = 0
+            while (split < str.byte_len(value) && str.byte_at(value, split) != 45) { split++ }
+            string arch = try str.slice(value, 0, split)
+            if (!str.contains(arch, "64") && arch != "s390x") { return error("target must be 64-bit: " + value) }
+            array.push(flags, "--target=" + value)
+        }
         else if (value == "debug") { array.push(flags, "-O0"); array.push(flags, "-g") }
         else if (value == "release") { array.push(flags, "-O2") }
         else { return error("unknown profile: " + value) }
@@ -33,23 +39,18 @@ public result<strings> parse(strings raw, string mode, strings flags) {
     return ok(args)
 }
 
-public result<bool> windows_target(strings flags, bool host_windows) {
-    mut bool windows = host_windows
-    mut u64 i = 0
-    while (i < array.len(flags)) {
+public result<string> target(strings flags) {
+    mut u64 i = array.len(flags)
+    while (i > 0) {
+        i--
         string flag = try array.get(flags, i)
-        if (str.byte_len(flag) > 9 && try str.slice(flag, 0, 9) == "--target=") {
-            windows = false
-            mut u64 start = 9
-            while (start < str.byte_len(flag)) {
-                mut u64 end = start
-                while (end < str.byte_len(flag) && str.byte_at(flag, end) != 45) { end++ }
-                string part = try str.slice(flag, start, end)
-                if (part == "windows" || part == "mingw32") { windows = true }
-                start = end + 1
-            }
-        }
-        i++
+        if (str.starts_with(flag, "--target=")) { return str.slice(flag, 9, str.byte_len(flag)) }
     }
-    return ok(windows)
+    return ok("")
+}
+
+public result<bool> windows_target(strings flags, bool host_windows) {
+    string triple = try target(flags)
+    if (triple == "") { return ok(host_windows) }
+    return ok(str.contains(triple, "-windows") || str.contains(triple, "-mingw"))
 }

@@ -111,3 +111,5 @@ int ion_math_is_nan(double x) { return isnan(x) != 0; }
 int ion_math_is_inf(double x) { return isinf(x) != 0; }
 int ion_math_is_finite(double x) { return isfinite(x) != 0; }
 int ion_math_sign_bit(double x) { return signbit(x) != 0; }
+
+#include "../compiler/compile.inc"

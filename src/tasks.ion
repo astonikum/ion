@@ -1,0 +1,115 @@
+import build_options
+import build_task
+import json
+import json_text
+import manifest
+import symbols
+import task_cache
+import std.array
+import std.env
+import std.fs
+import std.io
+import std.process
+import std.str
+
+bool primitive(string task) {
+    return task == "build" || task == "execute" || task == "clean"
+}
+
+result<strings> definitions(strings args) {
+    mut string path = "ion.json"
+    if (try build_task.limit(args) > 2) { path = try array.get(args, 2) }
+    if (!manifest.is_manifest(path)) { return ok(array.new()) }
+    strings fields = try json.object(try fs.read_text(path))
+    string raw = try json.field(fields, "tasks")
+    if (raw == "") { return ok(array.new()) }
+    strings definitions = try json.object(raw)
+    mut u64 i = 0
+    while (i < array.len(definitions)) {
+        string name = try array.get(definitions, i)
+        if (primitive(name)) { return error("cannot override built-in task: " + name) }
+        i += 2
+    }
+    return ok(definitions)
+}
+
+result<void> plan(string task, strings definitions, strings active, strings steps) {
+    if (primitive(task)) { array.push(steps, task); return ok() }
+    if (try symbols.contains(active, task)) {
+        return error("task cycle: " + array.join(active, " -> ") + " -> " + task)
+    }
+    if (array.len(active) >= 256) { return error("task nesting exceeds 256 levels") }
+    mut string raw = try json.field(definitions, task)
+    if (raw == "" && task == "run") { raw = "[\"task.build\", \"task.execute\"]" }
+    if (raw == "") { return error("unknown task: " + task) }
+    strings references = try json.items(raw)
+    array.push(active, task)
+    mut u64 i = 0
+    while (i < array.len(references)) {
+        string reference = try json_text.decode(try array.get(references, i))
+        if (!str.starts_with(reference, "task.") || str.byte_len(reference) <= 5) {
+            return error("invalid task reference: " + reference)
+        }
+        try plan(try str.slice(reference, 5, str.byte_len(reference)), definitions, active, steps)
+        i++
+    }
+    string removed = try array.pop(active)
+    return ok()
+}
+
+bool color_output() {
+    if (!io.is_terminal(2) || process.windows()) { return false }
+    switch (env.get("NO_COLOR")) {
+        case ok(value): return value == ""
+        case error(err): return true
+    }
+}
+
+result<void> status(string label, string message, string color, bool terminal) {
+    if (terminal) {
+        return io.write_error("\u001b[" + color + "m" + label + "\u001b[0m  " + message + "\n")
+    }
+    return io.write_error(label + "  " + message + "\n")
+}
+
+result<i32> step(string task, strings args, strings flags) {
+    if (task == "clean") {
+        if (try build_task.limit(args) > 2) { return error("clean operates on the current project directory") }
+        try task_cache.clean()
+        return ok(0)
+    }
+    return build_task.execute(args, task, flags)
+}
+
+public result<i32> run(string task, strings args, strings flags) {
+    mut strings configured = array.new()
+    if (!primitive(task)) { configured = try definitions(args) }
+    strings steps = array.new()
+    try plan(task, configured, array.new(), steps)
+
+    bool terminal = color_output()
+    if (!primitive(task)) {
+        try status("ion", task + ": " + array.join(steps, " -> "), "1;36", terminal)
+    }
+    mut u64 i = 0
+    while (i < array.len(steps)) {
+        string name = try array.get(steps, i)
+        try status(">", name, "36", terminal)
+        switch (step(name, args, flags)) {
+            case error(err): try status("failed", name, "31", terminal)
+                             return error(err)
+            case ok(code): if (code != 0) {
+                               try status("failed", name, "31", terminal)
+                               return ok(code)
+                           }
+        }
+        mut string detail = name
+        if (name == "build") {
+            bool windows = try build_options.windows_target(flags, process.windows())
+            detail = detail + ": " + try build_task.output_path(args, try build_task.limit(args), windows)
+        }
+        try status("ok", detail, "32", terminal)
+        i++
+    }
+    return ok(0)
+}

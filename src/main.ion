@@ -1,27 +1,22 @@
 import std.io
 public export lexer
 public export json_text
-public export literals
-public export branches
-public export arrays
-public export emitter
 public export paths
 public export json
-public export directives
-public export interface
-public export module_declarations
 public export symbols
-public export modules
 public export manifest
 public export projects
 public export build_options
 public export build_task
+public export init_project
+public export task_cache
+public export tasks
 export driver
 
 i32 main() {
     switch(driver.run_cli()) {
         case ok(code): return code
-        case error(err): io.println(err.message)
+        case error(err): io.write_error(err.message + "\n")
                          return 1
     }
 }
