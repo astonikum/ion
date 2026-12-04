@@ -1,4 +1,3 @@
-import std.array
 
 public string id(string prefix, u64 index) {
     mut u64 n = index
@@ -12,8 +11,8 @@ public string id(string prefix, u64 index) {
 
 public result<bool> contains(strings names, string name) {
     mut u64 i = 0
-    while (i < array.len(names)) {
-        string entry = try array.get(names, i)
+    while (i < names.len()) {
+        string entry = try names.get(i)
         if (entry == name) { return ok(true) }
         i++
     }

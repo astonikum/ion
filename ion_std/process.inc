@@ -40,6 +40,8 @@ Strings *ion_args(void) {
 typedef struct { Text *code, *message; int32_t value; } ExitStatus;
 
 #ifdef _WIN32
+static SRWLOCK stdin_lock = SRWLOCK_INIT;
+
 /* The Microsoft CRT splits a single command line, including quoted empty arguments. */
 static wchar_t *quote_arg(const wchar_t *raw) {
     size_t n = wcslen(raw);
@@ -92,27 +94,38 @@ static void run(ExitStatus *out, Strings *args, Text *input) {
     wide[i] = NULL;
     intptr_t status = -1;
     FILE *f = input ? open_file(input, 0) : NULL;
+    if (f) AcquireSRWLockExclusive(&stdin_lock);
+    lock_tasks();
     int saved = f ? _dup(0) : -1;
     if (i == args->count && (!input || (saved >= 0 && _dup2(_fileno(f), 0) == 0)))
-        status = _wspawnvp(_P_WAIT, program, (const wchar_t *const *)wide);
+        status = _wspawnvp(_P_NOWAIT, program, (const wchar_t *const *)wide);
     if (saved >= 0) {
         if (_dup2(saved, 0) != 0) abort();
         _close(saved);
     }
-    if (f) fclose(f);
+    unlock_tasks();
+    if (f) {
+        ReleaseSRWLockExclusive(&stdin_lock);
+        fclose(f);
+    }
     while (i) free(wide[--i]);
     free(program);
     free(wide);
     free(argv);
-    if (status == -1) goto failed;
-    out->value = (int32_t)status;
+    int exit_code;
+    if (status == -1 || _cwait(&exit_code, status, _WAIT_CHILD) == -1) goto failed;
+    out->value = exit_code;
 #else
     pid_t pid;
     posix_spawn_file_actions_t actions;
     int err = posix_spawn_file_actions_init(&actions);
     if (!err) {
         if (input) err = posix_spawn_file_actions_addopen(&actions, 0, (char *)input->bytes, O_RDONLY, 0);
-        if (!err) err = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+        if (!err) {
+            lock_tasks();
+            err = posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ);
+            unlock_tasks();
+        }
         posix_spawn_file_actions_destroy(&actions);
     }
     free(argv);

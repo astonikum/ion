@@ -1,0 +1,86 @@
+class Counter : Base {
+    string label
+
+    public Counter(int start) {
+        super(start)
+        this.label = "counter"
+    }
+
+    public constructor() {
+        super(1)
+        this.label = "default"
+    }
+
+    int step() { return 1 }
+    public override int read() { return super.read() + this.step() }
+    public string read(string prefix) { return prefix + this.label }
+    public static Counter fresh() { return Counter() }
+    public static Counter from_int(int value) { return Counter(value) }
+    public int to_int() { return this.read() }
+}
+
+class Base {
+    int value
+    public constructor(int start) { this.value = start }
+    public int read() { return this.value }
+    public int read(int extra) { return this.value + extra }
+    public void increment() { this.value++ }
+}
+
+class Automatic : DefaultBase {
+    public static Automatic create() { return Automatic() }
+}
+class DefaultBase {
+    int amount
+    public constructor() { this.amount = 7 }
+    public int read() { return this.amount }
+}
+
+enum State { idle = -2, ready, done = 42 }
+
+struct Entry {
+    public string name
+    public State state
+    public Base counter
+}
+
+struct Batch {
+    public Entry[2] entries
+}
+
+int classify(int n) { return n }
+int classify(int n, int more) { return n + more }
+int classify(State state) {
+    switch (state) {
+        case State.idle: return 1
+        case State.ready: return 2
+        default: return 3
+    }
+}
+int classify(Base value) { return value.read() }
+int classify(Counter value) { return value.read() + 1 }
+
+result<Batch> make_batch() {
+    Base counter = Counter(10)
+    counter.increment()
+    Entry[2] entries = {Entry("a" + "b", State.ready, counter), Entry("c", State.done, Counter.fresh())}
+    return ok(Batch(entries))
+}
+
+int main(int value) { return value }
+int main() {
+    if (Counter.from_int(3).to_int() != 4) { return 8 }
+    if (classify(3) != 3 || classify(3, 5) != 8 || classify(State.ready) != 2) { return 1 }
+    if (Automatic.create().read() != 7 || Counter().read("a ") != "a default") { return 2 }
+    if (classify(Counter(2)) != 4 || Counter(2).read(3) != 5) { return 3 }
+    switch (make_batch()) {
+        case error(err): return 4
+        case ok(batch):
+            mut Entry copy = batch.entries[0]
+            copy.name = "different"
+            if (batch.entries[0].name != "ab" || copy.name != "different") { return 5 }
+            if (classify(copy.counter) != 12 || copy.counter != batch.entries[0].counter) { return 6 }
+            if (batch.entries[1].state != State.done || batch.entries[1].counter.read() != 2) { return 7 }
+    }
+    return 0
+}

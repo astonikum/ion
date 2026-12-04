@@ -1,4 +1,3 @@
-import std.str
 
 public bool digit(i32 c) { return c >= 48 && c <= 57 }
 public bool letter(i32 c) {
@@ -7,69 +6,70 @@ public bool letter(i32 c) {
 
 mut u64 digits(string s, u64 first) {
     mut u64 i = first
-    while (digit(str.byte_at(s, i))) { i++ }
+    while (digit(s.byte_at(i))) { i++ }
     return i
 }
 
 public u64 end_of_token(string s, u64 start) {
-    i32 c = str.byte_at(s, start)
+    i32 c = s.byte_at(start)
     mut u64 i = start + 1
-    i32 next = str.byte_at(s, i)
+    i32 next = s.byte_at(i)
     if (letter(c)) {
-        while (letter(str.byte_at(s, i)) || digit(str.byte_at(s, i))) { i++ }
+        while (letter(s.byte_at(i)) || digit(s.byte_at(i))) { i++ }
         return i
     }
     if (digit(c)) {
         i = digits(s, i)
-        if (str.byte_at(s, i) == 46 && digit(str.byte_at(s, i + 1))) {
+        if (s.byte_at(i) == 46 && digit(s.byte_at(i + 1))) {
             i = digits(s, i + 1)
         }
-        i32 exp = str.byte_at(s, i)
+        i32 exp = s.byte_at(i)
         if (exp == 101 || exp == 69) {
             mut u64 j = i + 1
-            if (str.byte_at(s, j) == 43 || str.byte_at(s, j) == 45) { j++ }
-            if (digit(str.byte_at(s, j))) { i = digits(s, j) }
+            if (s.byte_at(j) == 43 || s.byte_at(j) == 45) { j++ }
+            if (digit(s.byte_at(j))) { i = digits(s, j) }
         }
-        i32 suffix = str.byte_at(s, i)
-        if ((suffix == 105 || suffix == 117 || suffix == 102) && digit(str.byte_at(s, i + 1))) {
+        i32 suffix = s.byte_at(i)
+        if ((suffix == 105 || suffix == 117 || suffix == 102) && digit(s.byte_at(i + 1))) {
             i = digits(s, i + 1)
         }
         return i
     }
     if (c == 47 && next == 47) {
-        while (str.byte_at(s, i) >= 0 && str.byte_at(s, i) != 10) { i++ }
+        while (s.byte_at(i) >= 0 && s.byte_at(i) != 10) { i++ }
         return i
     }
     if (c == 47 && next == 42) {
         i++
-        while (str.byte_at(s, i) >= 0) {
-            if (str.byte_at(s, i) == 42 && str.byte_at(s, i + 1) == 47) { return i + 2 }
+        while (s.byte_at(i) >= 0) {
+            if (s.byte_at(i) == 42 && s.byte_at(i + 1) == 47) { return i + 2 }
             i++
         }
         return start + 1
     }
     if (c == 34) {
-        while (str.byte_at(s, i) >= 0 && str.byte_at(s, i) != 13 && str.byte_at(s, i) != 10) {
-            if (str.byte_at(s, i) == 34) { return i + 1 }
-            if (str.byte_at(s, i) == 92) {
+        while (s.byte_at(i) >= 0 && s.byte_at(i) != 13 && s.byte_at(i) != 10) {
+            if (s.byte_at(i) == 34) { return i + 1 }
+            if (s.byte_at(i) == 92) {
                 i++
-                if (str.byte_at(s, i) < 0 || str.byte_at(s, i) == 10 || str.byte_at(s, i) == 13) { return start + 1 }
+                if (s.byte_at(i) < 0 || s.byte_at(i) == 10 || s.byte_at(i) == 13) { return start + 1 }
             }
             i++
         }
         return start + 1
     }
     if ((next == 61 && (c == 43 || c == 45 || c == 61 || c == 33 || c == 60 || c == 62)) ||
+        (c == 45 && next == 62) ||
         (next == c && (c == 46 || c == 43 || c == 45 || c == 38 || c == 124))) { return i + 1 }
-    while (str.byte_at(s, i) >= 128 && str.byte_at(s, i) <= 191) { i++ }
+    while (s.byte_at(i) >= 128 && s.byte_at(i) <= 191) { i++ }
     return i
 }
 
 public bool trivia(string word) {
-    i32 c = str.byte_at(word, 0)
-    if (c == 47 && (str.byte_at(word, 1) == 47 || str.byte_at(word, 1) == 42)) { return true }
+    i32 c = word.byte_at(0)
+    if (c == 47 && (word.byte_at(1) == 47 || word.byte_at(1) == 42)) { return true }
     return (c >= 9 && c <= 13) || (c >= 28 && c <= 32) ||
         word == "" || word == "\u00a0" || word == "\u1680" ||
-        (word >= "\u2000" && word <= "\u200a" && str.byte_len(word) == 3) ||
+        (word >= "\u2000" && word <= "\u200a" && word.byte_len() == 3) ||
         word == "\u2028" || word == "\u2029" || word == "\u202f" || word == "\u205f" || word == "\u3000"
 }

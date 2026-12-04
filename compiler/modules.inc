@@ -1,4 +1,4 @@
-enum { BIND_IMPORT, BIND_EXPORT, BIND_USE };
+enum { BIND_IMPORT, BIND_EXPORT, BIND_USE, BIND_SELECT_TYPE, BIND_SELECT_FUNCTION };
 
 typedef struct {
     Token *tokens;
@@ -118,15 +118,94 @@ static Text *field_text(Compiler *c, Property *fields, const char *id, Text *fal
     return t;
 }
 
+static Strings *field_strings(Compiler *c, Property *fields, const char *id, Text *dir) {
+    Property *p = property(fields, id);
+    if (!p) return NULL;
+    Cursor save = cursor(c);
+    c->pos = p->first;
+    need(c, "[");
+    Strings *items = ion_args_new();
+    if (!take(c, "]")) {
+        do {
+            Text *value = decode(c, word(c));
+            if (!value->header.len || memchr(value->bytes, 0, value->header.len))
+                syntax(c, format(c, "%s requires nonempty strings without NUL", id));
+            ++c->pos;
+            if (dir) {
+                value = ion_path_join(dir, value);
+                if (value->bytes[0] == '-' || value->bytes[0] == '@')
+                    value = ion_path_join(from("."), value);
+            }
+            ion_args_push(items, value);
+        } while (take(c, ","));
+        need(c, "]");
+    }
+    seek(c, save);
+    return items;
+}
+
 static Binding *binding(Module *m, const char *id, int kind) {
     for (Binding *b = m->bindings; b; b = b->next)
         if ((kind < 0 || b->kind == kind) && eq(b->name, id)) return b;
     return NULL;
 }
 
-static Function *function(Module *m, const char *name) {
-    for (Function *f = m->functions; f; f = f->next) if (eq(f->name, name)) return f;
+static Nominal *named_type(Module *m, const char *name) {
+    for (Nominal *t = m->types; t; t = t->next) if (eq(t->name,name)) return t;
     return NULL;
+}
+
+static int nominal_kind(const char *op) {
+    return eq(op,"class") ? TY_CLASS : eq(op,"struct") ? TY_STRUCT : eq(op,"enum") ? TY_ENUM : -1;
+}
+
+static void skip_body(Compiler *c) {
+    need(c,"{");
+    unsigned braces = 1;
+    while (braces) {
+        if (!*word(c)) syntax(c,"unterminated declaration");
+        if (at(c,"{")) ++braces;
+        if (at(c,"}")) --braces;
+        ++c->pos;
+    }
+}
+
+static void skip_header(Compiler *c) {
+    while (*word(c) && !at(c,"{") && !at(c,";") && !at(c,"}")) ++c->pos;
+    skip_body(c);
+}
+
+static Binding **add_binding(Compiler *c, Module *m, Binding **last, Binding value) {
+    if (!last) return NULL;
+    if (binding(m,value.name,-1) || named_type(m,value.name))
+        syntax(c,format(c,"duplicate binding %s",value.name));
+    Binding *b = arena(c,sizeof *b);
+    *b = value;
+    *last = b;
+    return &b->next;
+}
+
+static Binding **read_binding(Compiler *c, Module *m, Binding **last, int public) {
+    size_t position = c->pos;
+    int kind = take(c,"export") ? BIND_EXPORT : take(c,"import") ? BIND_IMPORT : BIND_USE;
+    if (kind == BIND_USE) need(c,"use");
+    const char *path = kind == BIND_EXPORT ? identifier(c) : qualified(c);
+    if (kind == BIND_IMPORT && take(c,"{")) {
+        do {
+            const char *name = identifier(c);
+            int selection = take(c,"(") ? BIND_SELECT_FUNCTION : BIND_SELECT_TYPE;
+            if (selection == BIND_SELECT_FUNCTION) need(c,")");
+            last = add_binding(c,m,last,(Binding){.name = name, .path = path, .position = position,
+                .kind = selection, .public = public});
+        } while (take(c,",") && !at(c,"}"));
+        need(c,"}");
+    } else {
+        const char *name = kind != BIND_EXPORT && take(c,"as") ? identifier(c) : binding_name(path);
+        last = add_binding(c,m,last,(Binding){.name = name, .path = path, .position = position,
+            .kind = kind, .public = public});
+    }
+    finish(c);
+    return last;
 }
 
 static Module *load_module(Compiler *c, Package *pkg, Text *path, unsigned depth) {
@@ -147,60 +226,41 @@ static Module *load_module(Compiler *c, Package *pkg, Text *path, unsigned depth
     m->tokens = tokenize(c, read_source(c, identity), &m->count);
     seek(c, (Cursor){m->tokens, 0, m->count, (const char *)identity->bytes});
     Binding **last_binding = &m->bindings;
-    Function **last_function = &m->functions;
+    Nominal **last_type = &m->types;
     while (*word(c)) {
         int public = take(c, "public");
+        size_t start = c->pos;
         const char *op = word(c);
-        if (eq(op, "export") || eq(op, "import") || eq(op, "use")) {
-            ++c->pos;
-            int kind = eq(op, "export") ? BIND_EXPORT : eq(op, "import") ? BIND_IMPORT : BIND_USE;
-            const char *target = kind == BIND_EXPORT ? identifier(c) : qualified(c);
-            const char *name = kind != BIND_EXPORT && take(c, "as") ? identifier(c) : binding_name(target);
-            if (binding(m, name, -1) || function(m, name)) syntax(c, format(c, "duplicate binding %s", name));
-            Binding *b = arena(c, sizeof *b);
-            *b = (Binding){.name = name, .path = target, .kind = kind, .public = public};
-            *last_binding = b;
-            last_binding = &b->next;
-            finish(c);
+        if (take(c, "extern")) {
+            while (*word(c) && !at(c, ";") && !at(c, "{") && !at(c, "}")) ++c->pos;
+            need(c, ";");
             continue;
         }
-        take(c, "mut");
-        Type *result = parse_type(c, 0);
-        const char *name = identifier(c);
-        if (binding(m, name, -1) || function(m, name)) syntax(c, format(c, "duplicate function %s", name));
-        Function *f = arena(c, sizeof *f);
-        *f = (Function){.module = m, .name = name, .symbol = format(c, "ion.%u.%s", m->id, name),
-                        .type = result, .public = public};
-        *last_function = f;
-        last_function = &f->next;
-        need(c, "(");
-        Parameter params[128];
-        if (!take(c, ")")) {
-            do {
-                if (f->count == sizeof params / sizeof *params) syntax(c, "too many function parameters");
-                int moved = take(c, "move"), mutable = take(c, "mut");
-                Type *t = parse_type(c, 0);
-                if (t->kind == TY_VOID) syntax(c, "parameter cannot have type void");
-                const char *param = identifier(c);
-                for (size_t i = 0; i < f->count; ++i)
-                    if (eq(params[i].name, param)) syntax(c, "duplicate parameter name");
-                params[f->count++] = (Parameter){param, t, mutable, moved};
-            } while (take(c, ","));
-            need(c, ")");
-        }
-        if (f->count) {
-            f->params = arena(c, f->count * sizeof *params);
-            memcpy(f->params, params, f->count * sizeof *params);
-        }
-        f->body = c->pos;
-        need(c, "{");
-        unsigned braces = 1;
-        while (braces) {
-            if (!*word(c)) syntax(c, "unterminated function");
-            if (at(c, "{")) ++braces;
-            if (at(c, "}")) --braces;
+        int nominal = nominal_kind(op);
+        if (nominal >= 0) {
             ++c->pos;
+            const char *name = identifier(c);
+            if (named_type(m,name) || binding(m,name,-1) || scalar_kind(name) >= 0 ||
+                eq(name,"result") || eq(name,"fn") || eq(name,"strings") || eq(name,"auto") || eq(name,"mut") ||
+                eq(name,"ok") || eq(name,"error") || eq(name,"this") || eq(name,"super"))
+                syntax(c,format(c,"duplicate or reserved type name %s",name));
+            for (int k = TY_ARRAY; k <= TY_MAP; ++k)
+                if (eq(name,type_names[k])) syntax(c,format(c,"reserved type name %s",name));
+            Nominal *t = arena(c,sizeof *t);
+            *t = (Nominal){.name = name, .module = m, .public = public, .start = start,
+                .layout = format(c,"%%ion.type.%u.%s",m->id,name),
+                .vtable = format(c,"@ion.vtable.%u.%s",m->id,name)};
+            t->type = (Type){.kind = nominal, .nominal = t};
+            *last_type = t;
+            last_type = &t->next;
+            skip_header(c);
+            continue;
         }
+        if (eq(op, "export") || eq(op, "import") || eq(op, "use")) {
+            last_binding = read_binding(c,m,last_binding,public);
+            continue;
+        }
+        skip_header(c);
     }
     size_t len = identity->header.len;
     if (len < 4 || strcmp((const char *)identity->bytes + len - 4, ".ion"))
@@ -245,6 +305,8 @@ static Package *load_package(Compiler *c, Text *manifest, int root, unsigned dep
     /* Resolve manifest-relative paths from the original spelling. Windows
        extended canonical paths cannot contain / or relative components. */
     Text *dir = ion_path_parent(manifest);
+    p->c_inputs = field_strings(c, fields, "c_inputs", dir);
+    p->c_link = field_strings(c, fields, "c_link", NULL);
     const char *kind = (const char *)field_text(c, fields, "kind", from("bin"))->bytes;
     if (!eq(kind, "bin") && !eq(kind, "lib")) syntax(c, "expected kind bin or lib");
     if (!root && !eq(kind, "lib")) syntax(c, "dependency must have kind lib");
@@ -279,6 +341,8 @@ static Package *load_package(Compiler *c, Text *manifest, int root, unsigned dep
     p->entry = ion_path_join(dir, entry);
     load_module(c, p, p->entry, 0);
     p->active = 0;
+    p->link_next = c->link_packages;
+    c->link_packages = p;
     seek(c, save);
     return p;
 }
@@ -297,10 +361,15 @@ static void bind_modules(Compiler *c) {
         Cursor save = cursor(c);
         seek(c, (Cursor){m->tokens, 0, m->count, (const char *)m->path->bytes});
         for (Binding *b = m->bindings; b; b = b->next) {
-            if (b->kind != BIND_IMPORT) continue;
+            if (b->kind != BIND_IMPORT && b->kind != BIND_SELECT_TYPE && b->kind != BIND_SELECT_FUNCTION)
+                continue;
+            c->pos = b->position;
             const char *tail;
             const char *id = head(c, b->path, &tail);
-            if (eq(id, "std")) continue;
+            if (eq(id,"std")) {
+                if (b->kind == BIND_SELECT_TYPE) syntax(c,"std selective imports require function names with ()");
+                continue;
+            }
             Package *p = m->package;
             Module *found = NULL;
             for (Dependency *d = p->dependencies; d; d = d->next)
@@ -325,22 +394,69 @@ static void bind_modules(Compiler *c) {
     }
 }
 
-typedef struct { Function *fn; const char *standard; } Resolved;
+static Nominal *resolve_type(Compiler *c, Module *m, const char *name, int external, unsigned depth) {
+    if (depth > 256) syntax(c,"cyclic use declaration");
+    const char *tail, *id = head(c,name,&tail);
+    if (!*tail) {
+        Nominal *t = named_type(m,id);
+        if (t && (!external || t->public)) return t;
+        Binding *b = binding(m,id,BIND_USE);
+        if (b && (!external || b->public)) return resolve_type(c,m,b->path,0,depth+1);
+        b = binding(m,id,BIND_SELECT_TYPE);
+        if (b && (!external || b->public)) return resolve_type(c,b->module,b->name,1,depth+1);
+    } else {
+        Binding *b = binding(m,id,-1);
+        if (b && b->module && (!external || (b->kind == BIND_EXPORT && b->public)))
+            return resolve_type(c,b->module,tail,1,depth+1);
+    }
+    return NULL;
+}
 
-static Resolved resolve(Compiler *c, Module *m, const char *name, int external, unsigned depth) {
+typedef struct { Function *functions; const char *name, *standard; int external; } Resolved;
+
+static Resolved find_function(Compiler *c, Module *m, const char *name, int external, unsigned depth) {
     if (depth > 256) syntax(c, "cyclic use declaration");
     const char *tail, *id = head(c, name, &tail);
     if (!*tail) {
-        Function *f = function(m, id);
-        if (f && (!external || f->public)) return (Resolved){f, NULL};
+        for (Function *f = m->functions; f; f = f->next)
+            if (eq(f->name,id) && (!external || f->public))
+                return (Resolved){.functions = m->functions, .name = id, .external = external};
         Binding *b = binding(m, id, BIND_USE);
-        if (b && (!external || b->public)) return resolve(c, m, b->path, 0, depth + 1);
+        if (b && (!external || b->public)) return find_function(c,m,b->path,0,depth+1);
+        b = binding(m,id,BIND_SELECT_FUNCTION);
+        if (b && (!external || b->public)) {
+            if (b->module) return find_function(c,b->module,b->name,1,depth+1);
+            return (Resolved){.standard = format(c,"%s.%s",b->path,b->name)};
+        }
     } else {
         Binding *b = binding(m, id, -1);
         if (b && b->kind == BIND_IMPORT && !b->module && !external)
-            return (Resolved){NULL, format(c, "%s.%s", b->path, tail)};
+            return (Resolved){.standard = format(c, "%s.%s", b->path, tail)};
         if (b && b->module && (!external || (b->kind == BIND_EXPORT && b->public)))
-            return resolve(c, b->module, tail, 1, depth + 1);
+            return find_function(c,b->module,tail,1,depth+1);
     }
-    syntax(c, format(c, "unknown or private function: %s", name));
+    return (Resolved){.name = name};
+}
+
+static Resolved resolve(Compiler *c, Module *m, const char *name, int external, unsigned depth) {
+    Resolved r = find_function(c,m,name,external,depth);
+    if (!r.functions && !r.standard)
+        syntax(c,format(c,"unknown or private function: %s",r.name));
+    return r;
+}
+
+static void validate_selective_imports(Compiler *c, Module *m) {
+    for (Binding *b = m->bindings; b; b = b->next) {
+        if (b->kind == BIND_SELECT_TYPE && !resolve_type(c,b->module,b->name,1,0)) {
+            c->pos = b->position;
+            syntax(c,format(c,"unknown or private imported type: %s.%s",b->path,b->name));
+        }
+        if (b->kind == BIND_SELECT_FUNCTION && b->module) {
+            Resolved r = find_function(c,b->module,b->name,1,0);
+            if (!r.functions && !r.standard) {
+                c->pos = b->position;
+                syntax(c,format(c,"unknown or private imported function: %s.%s",b->path,b->name));
+            }
+        }
+    }
 }

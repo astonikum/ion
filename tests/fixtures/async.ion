@@ -1,0 +1,58 @@
+import std.fs
+import std.io
+import std.time
+
+result<string> delayed(string value, string signal) {
+    mut int attempts = 0
+    while (try fs.read_text(signal) == "") {
+        if (attempts == 500) { return error("main did not proceed while the task was running") }
+        try time.sleep_ms(10)
+        attempts++
+    }
+    io.println("worker")
+    return ok(value + "!")
+}
+
+result<int> run() {
+    mut string value = "snap" + "shot"
+    string signal = try fs.temp_text("")
+    task<result<string>> pending = async delayed(value, signal)
+    value = "changed"
+    io.println("main")
+    try fs.write_text(signal, "ready")
+    string received = try await pending
+    string again = try await pending
+    if (received != "snapshot!" || again != received) { return ok(1) }
+
+    int offset = 40
+    auto nested = async<int> {
+        auto inner = async<int> { return offset + 2 }
+        return await inner
+    }
+    if (await nested != 42) { return ok(2) }
+
+    auto job = async<result<void>> {
+        try time.sleep_ms(1)
+        return ok()
+    }
+    try await job
+
+    auto bad = async<result<int>> { return error("task", "failed") }
+    switch (await bad) {
+        case ok(code): return ok(4)
+        case error(err): if (err.code != "task" || err.message != "failed") { return ok(5) }
+    }
+
+    async {
+        time.sleep_ms(10)
+        io.println("detached")
+    }
+    return ok(0)
+}
+
+int main() {
+    switch (run()) {
+        case ok(code): return code
+        case error(err): return 3
+    }
+}

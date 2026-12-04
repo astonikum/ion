@@ -1,26 +1,25 @@
-import std.str
 import std.process
 
 public result<string> directory(string path) {
-    mut u64 i = str.byte_len(path)
+    mut u64 i = path.byte_len()
     while (i > 0) {
         i--
-        i32 c = str.byte_at(path, i)
-        if (c == 47 || (process.windows() && c == 92)) { return str.slice(path, 0, i + 1) }
+        i32 c = path.byte_at(i)
+        if (c == 47 || (process.windows() && c == 92)) { return ok(try path.slice(0, i + 1)) }
     }
     return ok("")
 }
 
 public string join(string dir, string path) {
-    i32 first = str.byte_at(path, 0)
-    if (first == 47 || (process.windows() && (first == 92 || str.byte_at(path, 1) == 58))) { return path }
+    i32 first = path.byte_at(0)
+    if (first == 47 || (process.windows() && (first == 92 || path.byte_at(1) == 58))) { return path }
     return dir + path
 }
 
 public result<string> package_name(string identity) {
     string dir = try directory(identity)
-    if (str.byte_len(dir) == 0) { return ok("") }
-    string folder = try str.slice(dir, 0, str.byte_len(dir) - 1)
+    if (dir.byte_len() == 0) { return ok("") }
+    string folder = try dir.slice(0, dir.byte_len() - 1)
     string parent = try directory(folder)
-    return str.slice(folder, str.byte_len(parent), str.byte_len(folder))
+    return ok(try folder.slice(parent.byte_len(), folder.byte_len()))
 }

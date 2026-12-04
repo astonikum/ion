@@ -2,15 +2,30 @@ static void statement(Compiler *c);
 static void halt_block(Compiler *c);
 
 static int starts_declaration(Compiler *c) {
-    const char *s = word(c), *next = *s ? c->tokens[c->pos+1].word : "";
-    return eq(s,"mut") || eq(s,"auto") || (type_start(s) && !eq(next,"(") && !eq(next,".") &&
-           !eq(next,"=") && !eq(next,"++") && !eq(next,"--"));
+    if (at(c,"mut") || at(c,"auto")) return 1;
+    if (!letter((unsigned char)*word(c))) return 0;
+    size_t start = c->pos;
+    const char *name = qualified(c);
+    int declaration = 0;
+    if (type_start(c,name)) {
+        if (at(c,"<") && !find_local(c->locals,name) && !outer_local(c->capture,name)) {
+            unsigned nesting = 0;
+            do {
+                if (take(c,"<")) ++nesting;
+                else if (take(c,">")) --nesting;
+                else ++c->pos;
+            } while (nesting && *word(c) && !at(c,";") && !at(c,"{") && !at(c,"}"));
+        }
+        declaration = letter((unsigned char)*word(c)) || (at(c,"[") && !local(c,name));
+    }
+    c->pos = start;
+    return declaration;
 }
 
 static void declaration(Compiler *c) {
     int mutable = take(c,"mut");
     int infer = take(c,"auto");
-    Type *type = infer ? NULL : parse_type(c,0);
+    Type *type = infer ? NULL : parse_type(c,0,0);
     const char *name = identifier(c);
     if (!infer && take(c,"[")) type = fixed_length(c,type);
     int assigned = take(c,"=");
@@ -28,7 +43,7 @@ static void declaration(Compiler *c) {
                 } while (take(c,","));
                 need(c,"}");
             }
-            if (n != type->count && (type->element->kind == TY_STRING || collection_type(type->element)))
+            if (n != type->count && has_refs(type->element))
                 syntax(c,"expected initializer for each array element");
         } else v = expression(c,1);
     }
@@ -36,6 +51,7 @@ static void declaration(Compiler *c) {
         if (!assigned) syntax(c,"auto requires an initializer");
         type = v.type;
     }
+    if (type->kind == TY_RESULT) syntax(c,"result<T> is only allowed as a return type");
     if (type->kind == TY_VOID || type->kind == TY_ERROR_VALUE) syntax(c,"invalid variable type");
     Local *l = declare_local(c,name,type,mutable);
     if (assigned) {
@@ -47,27 +63,27 @@ static void declaration(Compiler *c) {
     initialized(c,l,assigned);
 }
 
+static int assignment(const char *op) {
+    return eq(op,"=") || eq(op,"++") || eq(op,"--") || eq(op,"+=") || eq(op,"-=");
+}
+
 static void action(Compiler *c) {
-    size_t start = c->pos;
-    const char *name = qualified(c);
-    if (at(c,"(") || (at(c,"<") && type_start(c->tokens[c->pos+1].word))) {
-        parse_call(c,name);
-        return;
-    }
+    const char *name = word(c);
     Local *l = local(c,name);
-    if (!l) syntax(c,format(c,"unknown variable: %s",name));
-    Operand left = immediate(l->type,"");
-    left.address = l->slot;
-    if (at(c,"[")) {
-        c->pos = start;
-        left = atom(c);
-    }
-    const char *op = word(c);
-    if (!eq(op,"=") && !eq(op,"++") && !eq(op,"--") && !eq(op,"+=") && !eq(op,"-="))
+    Operand left;
+    if (l && eq(c->tokens[c->pos+1].word,"=")) {
+        ++c->pos;
+        left = (Operand){.type = l->type, .address = l->slot, .local = l};
+    } else left = atom(c);
+    if (!assignment(word(c))) {
+        if (eq(c->tokens[c->pos-1].word,")")) return;
         syntax(c,"expected assignment or update");
-    ++c->pos;
-    if (!l->mutable) {
-        if (l->initialized == 1) syntax(c,format(c,"%s is immutable",name));
+    }
+    if (!left.address) syntax(c,"expected an assignable location");
+    const char *op = c->tokens[c->pos++].word;
+    l = left.local;
+    if (l && !l->mutable) {
+        if (l->initialized == 1) syntax(c,format(c,"%s is immutable",l->name));
         const char *flag = load(c,&types[TY_BOOL],l->init_slot).ir;
         guard(c,reg(c,format(c,"icmp ne i32 %s, 0",flag)));
     }
@@ -75,19 +91,17 @@ static void action(Compiler *c) {
     if (eq(op,"=")) {
         value = expression(c,1);
     } else {
-        require_initialized(c,l);
-        if (!left.ir[0]) left = load(c,left.type,left.address);
         Operand change = eq(op,"++") || eq(op,"--") ? numeric(c,"1",0) : expression(c,1);
         value = arithmetic(c,left,change,*op == '+' ? "+" : "-");
     }
     store(c,convert(c,value,left.type),left.address,1);
-    initialized(c,l,1);
+    if (l) initialized(c,l,1);
 }
 
 static void scope_end(Compiler *c, Local *parent) {
     if (!c->terminated) {
         for (Local *v = c->locals; v != parent; v = v->next) {
-            if (ref_fields(v->type) || v->type->kind == TY_FIXED) {
+            if (has_refs(v->type)) {
                 refs(c,v->type,v->slot,2);
                 store(c,immediate(v->type,"zeroinitializer"),v->slot,0);
             }
@@ -99,6 +113,8 @@ static void scope_end(Compiler *c, Local *parent) {
 
 static void block(Compiler *c) {
     need(c,"{");
+    if (c->fn->constructor && !c->depth)
+        init_base(c,c->fn->owner,at(c,"super") && eq(c->tokens[c->pos+1].word,"(") && take(c,"super"));
     ++c->depth;
     Local *parent = c->locals;
     int dead = 0;
@@ -216,7 +232,7 @@ static void for_statement(Compiler *c) {
 
 static void foreach_statement(Compiler *c) {
     need(c,"(");
-    Type *type = parse_type(c,0);
+    Type *type = parse_type(c,0,0);
     const char *name = identifier(c);
     need(c,"in");
     Local *parent = c->locals;
@@ -271,8 +287,8 @@ static void switch_statement(Compiler *c) {
     need(c,")");
     need(c,"{");
     int result = selected.type->kind == TY_RESULT, tags = 0, fallback = 0, every_arm_exits = 1;
-    if (!result && !integer(selected.type) && selected.type->kind != TY_BOOL)
-        syntax(c,"switch expects an integer or result");
+    if (!result && !integer(selected.type) && selected.type->kind != TY_BOOL && selected.type->kind != TY_ENUM)
+        syntax(c,"switch expects an integer, enum or result");
     const char *code = result ? extract(c,selected,0) : NULL;
     const char *end = fresh(c,"switch_end"), *default_body = NULL;
     Control control = {c->control,end,NULL,0};
@@ -366,7 +382,13 @@ static void statement(Compiler *c) {
     else if (take(c,"foreach")) foreach_statement(c);
     else if (take(c,"switch")) switch_statement(c);
     else if (take(c,"return")) {
-        if (c->fn->type->kind == TY_VOID) return_value(c,immediate(&types[TY_VOID],""));
+        int constructor = at(c,"ok") || at(c,"error");
+        if (c->fn->type->kind == TY_RESULT) {
+            if (!constructor) syntax(c,"result<T> requires return ok(...) or return error(...)");
+            return_value(c,construct_result(c));
+        } else if (constructor && eq(c->tokens[c->pos+1].word,"("))
+            syntax(c,"ok(...) and error(...) are only allowed in a result<T> return");
+        else if (c->fn->type->kind == TY_VOID) return_value(c,immediate(&types[TY_VOID],""));
         else return_value(c,expression(c,1));
         finish(c);
     } else if (at(c,"break") || at(c,"continue")) {
@@ -379,7 +401,7 @@ static void statement(Compiler *c) {
         branch(c,continuing ? control->next : control->stop);
         finish(c);
     } else if (at(c,"{")) block(c);
-    else if (at(c,"try")) {
+    else if (at(c,"try") || at(c,"async") || at(c,"await")) {
         atom(c);
         finish(c);
     }
@@ -391,29 +413,30 @@ static void statement(Compiler *c) {
     --c->statement_depth;
 }
 
-static void emit_function(Compiler *c, Function *f) {
-    c->fn = f;
-    c->module = f->module;
-    seek(c,(Cursor){f->module->tokens,f->body,f->module->count,(const char*)f->module->path->bytes});
-    c->body = (Ir){0};
-    c->slots = (Ir){0};
-    c->locals = c->allocated = NULL;
-    c->control = NULL;
-    c->serial = c->depth = 0;
-    c->terminated = 0;
+static void emit_callable(Compiler *c, Function *f, CaptureScope *closure) {
+    Ir function = {0};
     const char *result = llvm_type(c,f->type);
-    append_ir(c,&c->output,format(c,"define internal %s @%s(",result,f->symbol));
+    append_ir(c,&function,format(c,"define internal %s @%s(",result,f->symbol));
+    int receiver = f->owner && !f->is_static && !closure;
+    if (closure) append_ir(c,&function,"ptr %captures");
+    if (receiver) {
+        append_ir(c,&function,"ptr %self");
+        Local *v = declare_local(c,"this",&f->owner->type,0);
+        store(c,immediate(v->type,"%self"),v->slot,1);
+        initialized(c,v,1);
+    }
     for (size_t i = 0; i < f->count; ++i) {
         Parameter p = f->params[i];
-        append_ir(c,&c->output,format(c,"%s%s %%arg%zu",i ? ", " : "",llvm_type(c,p.type),i));
+        append_ir(c,&function,format(c,"%s%s %%arg%zu",i || receiver || closure ? ", " : "",llvm_type(c,p.type),i));
         Local *v = declare_local(c,p.name,p.type,p.mutable);
         store(c,immediate(p.type,format(c,"%%arg%zu",i)),v->slot,1);
         initialized(c,v,1);
     }
     if (f->type->kind != TY_VOID) append_ir(c,&c->slots,format(c,
         "  %%return = alloca %s\n  store %s zeroinitializer, ptr %%return\n",result,result));
-    append_ir(c,&c->output,") {\nentry:\n  %mark = call ptr @ion_mark()\n");
-    block(c);
+    append_ir(c,&function,") {\nentry:\n  %mark = call ptr @ion_mark()\n");
+    if (f->body) block(c);
+    else init_base(c,f->owner,0);
     if (!c->terminated && f->type->kind != TY_VOID)
         syntax(c,format(c,"%s may exit without returning a value",f->name));
     label(c,"exit");
@@ -426,7 +449,20 @@ static void emit_function(Compiler *c, Function *f) {
         Operand v = load(c,f->type,"%return");
         emit(c,format(c,"ret %s %s",result,v.ir));
     }
-    append_ir(c,&c->output,contents(&c->slots));
-    append_ir(c,&c->output,contents(&c->body));
-    append_ir(c,&c->output,"}\n\n");
+    append_ir(c,&function,contents(&c->slots));
+    if (closure) append_ir(c,&function,contents(&closure->setup));
+    append_ir(c,&function,contents(&c->body));
+    append_ir(c,&function,"}\n\n");
+    append_ir(c,closure ? &c->workers : &c->output,contents(&function));
+}
+
+static void emit_function(Compiler *c, Function *f) {
+    c->fn = f;
+    c->module = f->module;
+    seek(c,(Cursor){f->module->tokens,f->body,f->module->count,(const char*)f->module->path->bytes});
+    c->body = c->slots = (Ir){0};
+    c->locals = c->allocated = NULL;
+    c->control = NULL;
+    c->serial = c->depth = c->terminated = 0;
+    emit_callable(c,f,NULL);
 }

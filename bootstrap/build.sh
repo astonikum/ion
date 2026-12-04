@@ -10,7 +10,7 @@ output=$1
 shift
 
 suffix=
-libraries=(-lm)
+libraries=(-lm -pthread)
 case $(uname -s) in
     MINGW*|MSYS*|CYGWIN*)
         suffix=.exe

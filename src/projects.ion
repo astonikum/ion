@@ -1,5 +1,5 @@
 import std.compiler
 
 public result<string> translate(string path, bool executable) {
-    return compiler.llvm(path, executable)
+    return ok(try compiler.llvm(path, executable))
 }

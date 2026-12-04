@@ -2,6 +2,7 @@
 #include <math.h>
 #include <inttypes.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #else
 #include <fcntl.h>
 #include <spawn.h>
+#include <pthread.h>
 #include <dirent.h>
 #include <sys/utsname.h>
 #ifdef __APPLE__
@@ -27,8 +29,9 @@
 extern char **environ;
 #endif
 
-typedef struct { size_t refs, len; } Header;
+typedef struct { _Atomic size_t refs; size_t len; } Header;
 typedef struct { Header header; unsigned char bytes[]; } Text;
+typedef struct { Header header; void (*drop)(void *); } Object;
 /* SIZE_MAX identifies a reference-counted collection. */
 enum { CELL_SIGNED = 1, CELL_UNSIGNED, CELL_FLOAT, CELL_TEXT };
 typedef struct {
@@ -40,7 +43,7 @@ typedef struct {
 typedef Collection Strings;
 
 typedef struct Pin { struct Pin *prev; Header *text; } Pin;
-static Pin *pins;
+static _Thread_local Pin *pins;
 
 static void *allocate(size_t n) {
     void *p = malloc(n);
@@ -67,8 +70,20 @@ static void release(void *ptr) {
         Collection *c = (Collection *)s;
         clear(c);
         free(c->items);
+    } else if (s->len == SIZE_MAX - 1) {
+        Object *object = ptr;
+        object->drop(object);
     }
     free(s);
+}
+
+void *ion_object_new(size_t size, void (*drop)(void *)) {
+    Object *object = calloc(1,size);
+    if (!object) abort();
+    *object = (Object){.header = {1, SIZE_MAX - 1}, .drop = drop};
+    pin(object);
+    release(object);
+    return object;
 }
 
 void *ion_mark(void) { return pins; }
@@ -98,6 +113,7 @@ void ion_refs(void *cell, size_t count, size_t stride, size_t fields, int mode) 
 typedef struct { Text *code, *message, *value; } Read;
 typedef struct { Text *code, *message; } Status;
 
+#include "tasks.inc"
 #include "strings.inc"
 #include "collections.inc"
 #include "process.inc"

@@ -6,6 +6,7 @@ static Type *abi_type(Compiler *c, const char *code) {
     case 'l': return &types[TY_I64];
     case 'u': return &types[TY_U64];
     case 's': return &types[TY_STRING];
+    case 'p': return &types[TY_C_PTR];
     case 'a': return type_of(c,TY_ARRAY,&types[TY_STRING],NULL,0);
     case 'y': return type_of(c,TY_ARRAY,&types[TY_U8],NULL,0);
     case 'r': return type_of(c,TY_RESULT,abi_type(c,code+1),NULL,0);
@@ -30,7 +31,7 @@ static Operand invoke(Compiler *c, Type *type, const char *name, Operand *args, 
     for (size_t i = 0; i < count; ++i) {
         append_ir(c,&operands,format(c,"%s%s %s", i ? ", " : "", llvm_type(c,args[i].type),args[i].ir));
     }
-    const char *call = format(c,"call %s @%s(%s)",llvm_type(c,type),name,contents(&operands));
+    const char *call = format(c,"call %s %s%s(%s)",llvm_type(c,type),*name == '%' ? "" : "@",name,contents(&operands));
     if (type->kind == TY_VOID) { emit(c,call); return immediate(type,""); }
     return immediate(type,reg(c,call));
 }
@@ -45,8 +46,8 @@ static Operand out_call(Compiler *c, Type *type, const char *name, Operand *args
     return load(c,type,target);
 }
 
-static Operand native_call(Compiler *c, const Native *f, Operand *args, size_t count) {
-    if (strlen(f->params) != count) syntax(c,format(c,"wrong number of arguments for std.%s",f->name));
+static Operand native_call(Compiler *c, const Native *f, const char *name, Operand *args, size_t count) {
+    if (strlen(f->params) != count) syntax(c,format(c,"wrong number of arguments for %s",name));
     Type *r = abi_type(c,f->result);
     Ir params = {0};
     if (r->kind == TY_RESULT) append_ir(c,&params,"ptr");
@@ -80,20 +81,21 @@ static Operand unpack_ir(Compiler *c, const char *cell, Type *t) {
     return cast(c,immediate(&types[TY_U64],cell),t);
 }
 
-static Operand collection_call(Compiler *c, enum Kind kind, const char *op, Type **generic, size_t ng,
-                               Operand *args, size_t n) {
-    if (eq(op,"new")) {
-        if (n || (kind == TY_MAP ? ng != 2 : ng > 1)) syntax(c,"invalid collection constructor");
-        Type *key = kind == TY_MAP ? generic[0] : NULL;
-        Type *value = ng ? generic[ng-1] : &types[TY_STRING];
-        if (key && key->kind != TY_STRING && key->kind != TY_BOOL && !integer(key))
-            syntax(c,"map key must be a string, integer or bool");
-        if (value->kind < TY_BOOL || value->kind > TY_STRING) syntax(c,"invalid collection element type");
-        args[0] = immediate(&types[TY_I32],format(c,"%d",key ? cell_type(key) : 0));
-        args[1] = immediate(&types[TY_I32],format(c,"%d",cell_type(value)));
-        return invoke(c,type_of(c,kind,value,key,0),"ion_collection_new",args,2);
-    }
-    if (ng || !n) syntax(c,"invalid collection arguments");
+static Operand collection_new(Compiler *c, enum Kind kind, Type **generic, size_t ng, size_t n) {
+    if (n || (kind == TY_MAP ? ng != 2 : ng > 1)) syntax(c,"invalid collection constructor");
+    Type *key = kind == TY_MAP ? generic[0] : NULL;
+    Type *value = ng ? generic[ng-1] : &types[TY_STRING];
+    if (key && key->kind != TY_STRING && key->kind != TY_BOOL && !integer(key))
+        syntax(c,"map key must be a string, integer or bool");
+    if (value->kind < TY_BOOL || value->kind > TY_STRING) syntax(c,"invalid collection element type");
+    Operand args[] = {
+        immediate(&types[TY_I32],format(c,"%d",key ? cell_type(key) : 0)),
+        immediate(&types[TY_I32],format(c,"%d",cell_type(value))),
+    };
+    return invoke(c,type_of(c,kind,value,key,0),"ion_collection_new",args,2);
+}
+
+static Operand collection_call(Compiler *c, enum Kind kind, const char *op, Operand *args, size_t n) {
     if (kind == TY_ARRAY && eq(op,"len") && n == 1 && args[0].type->kind == TY_FIXED)
         return immediate(&types[TY_U64],format(c,"%" PRIu64,args[0].type->count));
     if (args[0].type->kind != kind) syntax(c,"wrong collection type");
@@ -231,15 +233,25 @@ static Operand math_call(Compiler *c, const char *op, Operand *v, size_t n) {
     return invoke(c,t,native,v,n);
 }
 
+static const Native *native_function(const char *name) {
+    for (size_t i = 0; i < sizeof native_functions / sizeof *native_functions; ++i)
+        if (eq(native_functions[i].name,name)) return &native_functions[i];
+    return NULL;
+}
+
 static Operand standard_call(Compiler *c, const char *name, Type **generic, size_t ng, Operand *args, size_t n) {
     const char *op, *module = head(c,name+4,&op);
     enum Kind kind = eq(module,"array") ? TY_ARRAY : eq(module,"stack") ? TY_STACK :
         eq(module,"heap") ? TY_HEAP : eq(module,"map") ? TY_MAP : TY_VOID;
-    if (kind != TY_VOID) return collection_call(c,kind,op,generic,ng,args,n);
+    if (kind != TY_VOID) {
+        if (eq(op,"new")) return collection_new(c,kind,generic,ng,n);
+        if (ng || !n) syntax(c,"invalid collection arguments");
+        return collection_call(c,kind,op,args,n);
+    }
     if (ng) syntax(c,"type arguments require a collection constructor");
     if (eq(module,"math")) return math_call(c,op,args,n);
     if (eq(module,"io") && (eq(op,"print") || eq(op,"println"))) return print_call(c,op,args,n);
-    for (size_t i = 0; i < sizeof native_functions / sizeof *native_functions; ++i)
-        if (eq(native_functions[i].name,name+4)) return native_call(c,&native_functions[i],args,n);
+    const Native *f = native_function(name+4);
+    if (f) return native_call(c,f,name,args,n);
     syntax(c,format(c,"unknown standard function: %s",name));
 }

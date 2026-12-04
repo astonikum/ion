@@ -1,5 +1,6 @@
 static void console(void) {
 #ifdef _WIN32
+    lock_tasks();
     static int initialized;
     if (!initialized) {
         initialized = 1;
@@ -9,6 +10,7 @@ static void console(void) {
         _setmode(_fileno(stdout), _O_BINARY);
         _setmode(_fileno(stderr), _O_BINARY);
     }
+    unlock_tasks();
 #endif
 }
 
@@ -49,6 +51,9 @@ void ion_read(Read *out, Text *path) {
     Status status = {0};
     if (!f) failure(&status, errno == ENOENT ? "not_found" : "io", "Cannot open file");
     else {
+#ifdef _WIN32
+        if (!path) AcquireSRWLockExclusive(&stdin_lock);
+#endif
         while ((c = fgetc(f)) != EOF && (path || c != '\n')) {
             if (n == cap) {
                 if (cap > SIZE_MAX / 2) abort();
@@ -61,6 +66,9 @@ void ion_read(Read *out, Text *path) {
         if (ferror(f)) failure(&status, "io", "Read failed");
         else if (!path && c == EOF && !n) failure(&status, "eof", "End of input");
         else if (!valid(buf, n)) failure(&status, "invalid_utf8", "Invalid UTF-8");
+#ifdef _WIN32
+        if (!path) ReleaseSRWLockExclusive(&stdin_lock);
+#endif
         if (path && fclose(f) && !status.code) failure(&status, "io", "Close failed");
     }
     out->code = status.code;

@@ -1,33 +1,31 @@
 import json
 import json_text
-import std.array
-import std.str
 import lexer
 
 public result<string> text(strings fields, string key, string fallback) {
     string raw = try json.field(fields, key)
     if (raw == "") { return ok(fallback) }
-    return json_text.decode(raw)
+    return ok(try json_text.decode(raw))
 }
 
 public result<strings> dependencies(strings fields) {
     string raw = try json.field(fields, "dependencies")
-    if (raw == "") { return ok(array.new()) }
-    return json.object(raw)
+    if (raw == "") { return ok(strings()) }
+    return ok(try json.object(raw))
 }
 
 public result<string> dependency_path(string spec) {
     strings fields = try json.object(spec)
     string path = try text(fields, "path", "")
-    if (array.len(fields) != 2 || path == "") { return error("dependency requires a local path") }
+    if (fields.len() != 2 || path == "") { return error("dependency requires a local path") }
     return ok(path)
 }
 
 public bool identifier(string name) {
-    if (!lexer.letter(str.byte_at(name, 0))) { return false }
+    if (!lexer.letter(name.byte_at(0))) { return false }
     mut u64 i = 1
-    while (i < str.byte_len(name)) {
-        i32 c = str.byte_at(name, i)
+    while (i < name.byte_len()) {
+        i32 c = name.byte_at(i)
         if (!lexer.letter(c) && !lexer.digit(c)) { return false }
         i++
     }
@@ -35,10 +33,10 @@ public bool identifier(string name) {
 }
 
 public bool is_manifest(string path) {
-    u64 length = str.byte_len(path)
+    u64 length = path.byte_len()
     if (length < 8) { return false }
-    if (length > 8 && str.byte_at(path, length - 9) != 47 && str.byte_at(path, length - 9) != 92) { return false }
-    switch(str.slice(path, length - 8, length)) {
+    if (length > 8 && path.byte_at(length - 9) != 47 && path.byte_at(length - 9) != 92) { return false }
+    switch(path.slice(length - 8, length)) {
         case ok(name): return name == "ion.json"
         case error(err): return false
     }

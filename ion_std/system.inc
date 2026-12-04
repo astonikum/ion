@@ -144,9 +144,11 @@ void ion_env_get(Read *out, Text *name) {
     }
     free(key);
 #else
+    lock_tasks();
     const char *data = getenv((char *)name->bytes);
     missing = !data;
     if (data) value = utf8_text(data);
+    unlock_tasks();
 #endif
     *out = read_system_text(value, missing ? "not_found" : "environment",
                             missing ? "Environment variable not found" : "Cannot read environment variable as UTF-8");
@@ -166,8 +168,10 @@ static void change_env(Status *out, Text *name, Text *value) {
     free(data);
     free(key);
 #else
+    lock_tasks();
     int ok = value ? setenv((char *)name->bytes, (char *)value->bytes, 1) == 0
                    : unsetenv((char *)name->bytes) == 0;
+    unlock_tasks();
 #endif
     if (!ok) failure(out, "environment", "Cannot change environment variable");
 }

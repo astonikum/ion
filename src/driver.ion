@@ -3,7 +3,6 @@ import std.io
 import std.compiler
 import std.fs
 import std.process
-import std.array
 import projects
 import build_task
 import init_project
@@ -26,20 +25,20 @@ void help() {
 
 public result<i32> run_cli() {
     strings raw = process.args()
-    if (array.len(raw) < 2) { help(); return ok(0) }
-    string mode = try array.get(raw, 1)
+    if (raw.len() < 2) { help(); return ok(0) }
+    string mode = try raw.get(1)
     if (mode == "--help" || mode == "-h" || mode == "help") { help(); return ok(0) }
-    if (array.len(raw) == 3) {
-        string option = try array.get(raw, 2)
+    if (raw.len() == 3) {
+        string option = try raw.get(2)
         if (option == "--help" || option == "-h") { help(); return ok(0) }
     }
-    strings flags = array.new()
+    strings flags = strings()
     strings args = try build_options.parse(raw, mode, flags)
-    if (mode == "init") { return init_project.run(args) }
-    if (mode == "llvm" || mode == "bootstrap") { return build_task.execute(args, mode, flags) }
-    if (mode != "tokens" && mode != "compile") { return tasks.run(mode, args, flags) }
-    if (array.len(args) < 3) { return error("expected source path") }
-    string path = try array.get(args, 2)
+    if (mode == "init") { return ok(try init_project.run(args)) }
+    if (mode == "llvm" || mode == "bootstrap") { return ok(try build_task.execute(args, mode, flags)) }
+    if (mode != "tokens" && mode != "compile") { return ok(try tasks.run(mode, args, flags)) }
+    if (args.len() < 3) { return error("expected source path") }
+    string path = try args.get(2)
     if (mode == "tokens") {
         io.print(try compiler.tokens(try fs.read_text(path)))
         return ok(0)

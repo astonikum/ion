@@ -1,12 +1,10 @@
-import std.array
-import std.str
 import json_text
 import lexer
 
 mut u64 space(string s, u64 at) {
     mut u64 i = at
     while (true) {
-        i32 c = str.byte_at(s, i)
+        i32 c = s.byte_at(i)
         if (c != 32 && c != 9 && c != 13 && c != 10) { return i }
         i++
     }
@@ -15,88 +13,88 @@ mut u64 space(string s, u64 at) {
 
 result<u64> number_end(string s, u64 start) {
     mut u64 i = start
-    if (str.byte_at(s, i) == 45) { i++ }
-    if (!lexer.digit(str.byte_at(s, i))) { return error("expected JSON value") }
-    if (str.byte_at(s, i) == 48) { i++ }
-    else { while (lexer.digit(str.byte_at(s, i))) { i++ } }
-    if (str.byte_at(s, i) == 46) {
+    if (s.byte_at(i) == 45) { i++ }
+    if (!lexer.digit(s.byte_at(i))) { return error("expected JSON value") }
+    if (s.byte_at(i) == 48) { i++ }
+    else { while (lexer.digit(s.byte_at(i))) { i++ } }
+    if (s.byte_at(i) == 46) {
         i++
-        if (!lexer.digit(str.byte_at(s, i))) { return error("invalid JSON fraction") }
-        while (lexer.digit(str.byte_at(s, i))) { i++ }
+        if (!lexer.digit(s.byte_at(i))) { return error("invalid JSON fraction") }
+        while (lexer.digit(s.byte_at(i))) { i++ }
     }
-    if (str.byte_at(s, i) == 69 || str.byte_at(s, i) == 101) {
+    if (s.byte_at(i) == 69 || s.byte_at(i) == 101) {
         i++
-        if (str.byte_at(s, i) == 43 || str.byte_at(s, i) == 45) { i++ }
-        if (!lexer.digit(str.byte_at(s, i))) { return error("invalid JSON exponent") }
-        while (lexer.digit(str.byte_at(s, i))) { i++ }
+        if (s.byte_at(i) == 43 || s.byte_at(i) == 45) { i++ }
+        if (!lexer.digit(s.byte_at(i))) { return error("invalid JSON exponent") }
+        while (lexer.digit(s.byte_at(i))) { i++ }
     }
     return ok(i)
 }
 
 result<u64> value_end(string s, u64 start, u64 depth, strings fields) {
     if (depth > 256) { return error("JSON nesting exceeds 256 levels") }
-    i32 c = str.byte_at(s, start)
+    i32 c = s.byte_at(start)
     if (c == 123 || c == 91) {
         mut i32 stop = 125
         if (c == 91) { stop = 93 }
         mut u64 i = space(s, start + 1)
-        if (str.byte_at(s, i) == stop) { return ok(i + 1) }
+        if (s.byte_at(i) == stop) { return ok(i + 1) }
         while (true) {
             mut string key = ""
             if (c == 123) {
-                if (str.byte_at(s, i) != 34) { return error("expected JSON object key") }
+                if (s.byte_at(i) != 34) { return error("expected JSON object key") }
                 u64 end = lexer.end_of_token(s, i)
-                key = try json_text.decode(try str.slice(s, i, end))
+                key = try json_text.decode(try s.slice(i, end))
                 mut u64 colon = space(s, end)
-                if (str.byte_at(s, colon) != 58) { return error("expected colon after JSON key") }
+                if (s.byte_at(colon) != 58) { return error("expected colon after JSON key") }
                 i = space(s, colon + 1)
             }
             u64 last = try value_end(s, i, depth + 1, fields)
             if (depth == 0 && c == 123) {
-                array.push(fields, key)
-                array.push(fields, try str.slice(s, i, last))
+                fields.push(key)
+                fields.push(try s.slice(i, last))
             }
-            if (depth == 0 && c == 91) { array.push(fields, try str.slice(s, i, last)) }
+            if (depth == 0 && c == 91) { fields.push(try s.slice(i, last)) }
             i = space(s, last)
-            if (str.byte_at(s, i) == stop) { return ok(i + 1) }
-            if (str.byte_at(s, i) != 44) { return error("expected JSON comma or closing delimiter") }
+            if (s.byte_at(i) == stop) { return ok(i + 1) }
+            if (s.byte_at(i) != 44) { return error("expected JSON comma or closing delimiter") }
             i = space(s, i + 1)
         }
     }
     if (c == 34) {
         u64 end = lexer.end_of_token(s, start)
-        string decoded = try json_text.decode(try str.slice(s, start, end))
+        string decoded = try json_text.decode(try s.slice(start, end))
         return ok(end)
     }
     if (c == 116 || c == 102 || c == 110) {
         u64 end = lexer.end_of_token(s, start)
-        string word = try str.slice(s, start, end)
+        string word = try s.slice(start, end)
         if (word == "true" || word == "false" || word == "null") { return ok(end) }
         return error("invalid JSON keyword")
     }
-    return number_end(s, start)
+    return ok(try number_end(s, start))
 }
 
 result<strings> collection(string s, i32 delimiter, string name) {
     mut u64 start = 0
-    if (str.byte_at(s, 0) == 239 && str.byte_at(s, 1) == 187 && str.byte_at(s, 2) == 191) { start = 3 }
+    if (s.byte_at(0) == 239 && s.byte_at(1) == 187 && s.byte_at(2) == 191) { start = 3 }
     start = space(s, start)
-    if (str.byte_at(s, start) != delimiter) { return error("expected JSON " + name) }
-    strings fields = array.new()
+    if (s.byte_at(start) != delimiter) { return error("expected JSON " + name) }
+    strings fields = strings()
     u64 end = try value_end(s, start, 0, fields)
-    if (space(s, end) != str.byte_len(s)) { return error("trailing data after JSON object") }
+    if (space(s, end) != s.byte_len()) { return error("trailing data after JSON object") }
     return ok(fields)
 }
 
-public result<strings> object(string s) { return collection(s, 123, "object") }
-public result<strings> items(string s) { return collection(s, 91, "array") }
+public result<strings> object(string s) { return ok(try collection(s, 123, "object")) }
+public result<strings> items(string s) { return ok(try collection(s, 91, "array")) }
 
 public result<string> field(strings fields, string key) {
-    mut u64 i = array.len(fields)
+    mut u64 i = fields.len()
     while (i >= 2) {
         i = i - 2
-        string name = try array.get(fields, i)
-        if (name == key) { return array.get(fields, i + 1) }
+        string name = try fields.get(i)
+        if (name == key) { return ok(try fields.get(i + 1)) }
     }
     return ok("")
 }

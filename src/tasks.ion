@@ -5,12 +5,10 @@ import json_text
 import manifest
 import symbols
 import task_cache
-import std.array
 import std.env
 import std.fs
 import std.io
 import std.process
-import std.str
 
 bool primitive(string task) {
     return task == "build" || task == "execute" || task == "clean"
@@ -18,15 +16,15 @@ bool primitive(string task) {
 
 result<strings> definitions(strings args) {
     mut string path = "ion.json"
-    if (try build_task.limit(args) > 2) { path = try array.get(args, 2) }
-    if (!manifest.is_manifest(path)) { return ok(array.new()) }
+    if (try build_task.limit(args) > 2) { path = try args.get(2) }
+    if (!manifest.is_manifest(path)) { return ok(strings()) }
     strings fields = try json.object(try fs.read_text(path))
     string raw = try json.field(fields, "tasks")
-    if (raw == "") { return ok(array.new()) }
+    if (raw == "") { return ok(strings()) }
     strings definitions = try json.object(raw)
     mut u64 i = 0
-    while (i < array.len(definitions)) {
-        string name = try array.get(definitions, i)
+    while (i < definitions.len()) {
+        string name = try definitions.get(i)
         if (primitive(name)) { return error("cannot override built-in task: " + name) }
         i += 2
     }
@@ -34,26 +32,26 @@ result<strings> definitions(strings args) {
 }
 
 result<void> plan(string task, strings definitions, strings active, strings steps) {
-    if (primitive(task)) { array.push(steps, task); return ok() }
+    if (primitive(task)) { steps.push(task); return ok() }
     if (try symbols.contains(active, task)) {
-        return error("task cycle: " + array.join(active, " -> ") + " -> " + task)
+        return error("task cycle: " + active.join(" -> ") + " -> " + task)
     }
-    if (array.len(active) >= 256) { return error("task nesting exceeds 256 levels") }
+    if (active.len() >= 256) { return error("task nesting exceeds 256 levels") }
     mut string raw = try json.field(definitions, task)
     if (raw == "" && task == "run") { raw = "[\"task.build\", \"task.execute\"]" }
     if (raw == "") { return error("unknown task: " + task) }
     strings references = try json.items(raw)
-    array.push(active, task)
+    active.push(task)
     mut u64 i = 0
-    while (i < array.len(references)) {
-        string reference = try json_text.decode(try array.get(references, i))
-        if (!str.starts_with(reference, "task.") || str.byte_len(reference) <= 5) {
+    while (i < references.len()) {
+        string reference = try json_text.decode(try references.get(i))
+        if (!reference.starts_with("task.") || reference.byte_len() <= 5) {
             return error("invalid task reference: " + reference)
         }
-        try plan(try str.slice(reference, 5, str.byte_len(reference)), definitions, active, steps)
+        try plan(try reference.slice(5, reference.byte_len()), definitions, active, steps)
         i++
     }
-    string removed = try array.pop(active)
+    string removed = try active.pop()
     return ok()
 }
 
@@ -67,9 +65,11 @@ bool color_output() {
 
 result<void> status(string label, string message, string color, bool terminal) {
     if (terminal) {
-        return io.write_error("\u001b[" + color + "m" + label + "\u001b[0m  " + message + "\n")
+        try io.write_error("\u001b[" + color + "m" + label + "\u001b[0m  " + message + "\n")
+        return ok()
     }
-    return io.write_error(label + "  " + message + "\n")
+    try io.write_error(label + "  " + message + "\n")
+    return ok()
 }
 
 result<i32> step(string task, strings args, strings flags) {
@@ -78,22 +78,22 @@ result<i32> step(string task, strings args, strings flags) {
         try task_cache.clean()
         return ok(0)
     }
-    return build_task.execute(args, task, flags)
+    return ok(try build_task.execute(args, task, flags))
 }
 
 public result<i32> run(string task, strings args, strings flags) {
-    mut strings configured = array.new()
+    mut strings configured = strings()
     if (!primitive(task)) { configured = try definitions(args) }
-    strings steps = array.new()
-    try plan(task, configured, array.new(), steps)
+    strings steps = strings()
+    try plan(task, configured, strings(), steps)
 
     bool terminal = color_output()
     if (!primitive(task)) {
-        try status("ion", task + ": " + array.join(steps, " -> "), "1;36", terminal)
+        try status("ion", task + ": " + steps.join(" -> "), "1;36", terminal)
     }
     mut u64 i = 0
-    while (i < array.len(steps)) {
-        string name = try array.get(steps, i)
+    while (i < steps.len()) {
+        string name = try steps.get(i)
         try status(">", name, "36", terminal)
         switch (step(name, args, flags)) {
             case error(err): try status("failed", name, "31", terminal)

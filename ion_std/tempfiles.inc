@@ -21,7 +21,12 @@ static void cleanup_files(void) {
 
 static void temp_file(Read *out, Text *content, const char *suffix) {
     *out = (Read){0};
-    if (!temp_files && atexit(cleanup_files) != 0) goto failure;
+    lock_tasks();
+    static int registered;
+    if (!registered) registered = atexit(cleanup_files) == 0;
+    int ready = registered;
+    unlock_tasks();
+    if (!ready) goto failure;
     char *path;
     FILE *f;
 #ifdef _WIN32
@@ -43,19 +48,23 @@ static void temp_file(Read *out, Text *content, const char *suffix) {
     WideCharToMultiByte(CP_UTF8, 0, wide, -1, path, n, NULL, NULL);
     f = _wfopen(wide, L"wb");
 #else
+    lock_tasks();
     const char *dir = getenv("TMPDIR");
     if (!dir || !*dir) dir = "/tmp";
     size_t size = strlen(dir) + sizeof "/ion-XXXXXX" + strlen(suffix);
     path = allocate(size);
     snprintf(path, size, "%s/ion-XXXXXX%s", dir, suffix);
+    unlock_tasks();
     int fd = mkstemps(path, (int)strlen(suffix));
     if (fd < 0) { free(path); goto failure; }
     f = fdopen(fd, "wb");
     if (!f) close(fd);
 #endif
     TempFile *item = allocate(sizeof *item);
+    lock_tasks();
     *item = (TempFile){temp_files, path};
     temp_files = item;
+    unlock_tasks();
     if (!f) goto failure;
     size_t written = fwrite(content->bytes, 1, content->header.len, f);
     if (fclose(f) || written != content->header.len) goto failure;

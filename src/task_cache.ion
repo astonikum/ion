@@ -1,18 +1,19 @@
-import std.array
 import std.fs
 import std.path
 
 result<void> remove_tree(string file) {
     if (!try fs.is_dir(file) || try fs.canonical(file) != file) {
-        return fs.remove_file(file)
+        try fs.remove_file(file)
+        return ok()
     }
     strings entries = try fs.list_dir(file)
     mut u64 i = 0
-    while (i < array.len(entries)) {
-        try remove_tree(path.join(file, try array.get(entries, i)))
+    while (i < entries.len()) {
+        try remove_tree(path.join(file, try entries.get(i)))
         i++
     }
-    return fs.rmdir(file)
+    try fs.rmdir(file)
+    return ok()
 }
 
 public result<void> clean() {
@@ -22,5 +23,6 @@ public result<void> clean() {
     if (try fs.canonical(directory) != directory) { return error("cannot clean a redirected project cache") }
     if (!try fs.exists(cache)) { return ok() }
     if (try fs.canonical(cache) != cache) { return error("cannot clean a redirected project cache") }
-    return remove_tree(cache)
+    try remove_tree(cache)
+    return ok()
 }

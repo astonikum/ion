@@ -49,26 +49,54 @@ static void guard(Compiler *c, const char *bad) {
     label(c, ok);
 }
 
-static unsigned ref_fields(Type *t) {
-    if (t->kind == TY_STRING || collection_type(t)) return 1;
-    if (t->kind == TY_ERROR_VALUE) return 2;
-    if (t->kind == TY_RESULT) return 2 + ref_fields(t->element);
+static int has_refs(Type *t) {
+    if (t->kind == TY_STRING || collection_type(t) || t->kind == TY_CLASS || t->kind == TY_TASK || t->kind == TY_FN ||
+        t->kind == TY_ERROR_VALUE || t->kind == TY_RESULT) return 1;
+    if (t->kind == TY_FIXED) return t->count && has_refs(t->element);
+    if (t->kind == TY_STRUCT)
+        for (Member *m = t->nominal->members; m; m = m->next) if (has_refs(m->type)) return 1;
     return 0;
 }
 
+static const char *field_address(Compiler *c, const char *layout, const char *base, unsigned index) {
+    return reg(c,format(c,"getelementptr %s, ptr %s, i32 0, i32 %u",layout,base,index));
+}
+
 static void refs(Compiler *c, Type *t, const char *address, unsigned mode) {
+    if (!has_refs(t)) return;
+    if (t->kind == TY_STRUCT) {
+        for (Member *m = t->nominal->members; m; m = m->next)
+            if (has_refs(m->type)) refs(c,m->type,field_address(c,t->nominal->layout,address,m->index),mode);
+        return;
+    }
+    if (t->kind == TY_FIXED && t->element->kind == TY_STRUCT) {
+        const char *counter = slot(c,&types[TY_U64],0);
+        const char *loop = fresh(c,"refs_loop"), *end = fresh(c,"refs_end");
+        emit(c,format(c,"store i64 0, ptr %s",counter));
+        label(c,loop);
+        const char *index = reg(c,format(c,"load i64, ptr %s",counter));
+        const char *element = reg(c,format(c,"getelementptr %s, ptr %s, i64 0, i64 %s",
+            llvm_type(c,t),address,index));
+        refs(c,t->element,element,mode);
+        const char *next = reg(c,format(c,"add i64 %s, 1",index));
+        emit(c,format(c,"store i64 %s, ptr %s",next,counter));
+        conditional_branch(c,reg(c,format(c,"icmp ult i64 %s, %" PRIu64,next,t->count)),loop,end);
+        label(c,end);
+        return;
+    }
     uint64_t count = 1;
     if (t->kind == TY_FIXED) { count = t->count; t = t->element; }
-    unsigned fields = ref_fields(t);
-    if (!fields || !count) return;
+    unsigned fields = t->kind == TY_RESULT || t->kind == TY_ERROR_VALUE ? 2 : 1;
     emit(c, format(c, "call void @ion_refs(ptr %s, i64 %" PRIu64
         ", i64 ptrtoint (ptr getelementptr (%s, ptr null, i64 1) to i64), i64 %u, i32 %u)",
-        address, count, llvm_type(c,t), fields, mode));
+        address,count,llvm_type(c,t),fields,mode));
+    if (t->kind == TY_RESULT && has_refs(t->element))
+        refs(c,t->element,field_address(c,llvm_type(c,t),address,2),mode);
 }
 
 static void store(Compiler *c, Operand v, const char *address, int retain_refs) {
     const char *t = llvm_type(c, v.type);
-    if (retain_refs && (ref_fields(v.type) || (v.type->kind == TY_FIXED && ref_fields(v.type->element)))) {
+    if (retain_refs && has_refs(v.type)) {
         const char *temporary = slot(c, v.type, 0);
         emit(c, format(c, "store %s %s, ptr %s", t, v.ir, temporary));
         refs(c, v.type, temporary, 1);
@@ -77,8 +105,8 @@ static void store(Compiler *c, Operand v, const char *address, int retain_refs) 
     emit(c, format(c, "store %s %s, ptr %s", t, v.ir, address));
 }
 
-static Local *local(Compiler *c, const char *name) {
-    for (Local *v = c->locals; v; v = v->next) if (eq(v->name, name)) return v;
+static Local *find_local(Local *locals, const char *name) {
+    for (Local *v = locals; v; v = v->next) if (eq(v->name, name)) return v;
     return NULL;
 }
 
@@ -91,6 +119,71 @@ static Local *declare_local(Compiler *c, const char *name, Type *type, int mutab
         .type = type, .depth = c->depth, .mutable = mutable};
     c->locals = c->allocated = v;
     return v;
+}
+
+static int task_value(Type *t) {
+    if (t->kind == TY_CLASS || t->kind == TY_FN || collection_type(t)) return 0;
+    if (t->kind == TY_FIXED || t->kind == TY_RESULT)
+        return task_value(t->element);
+    if (t->kind == TY_STRUCT)
+        for (Member *m = t->nominal->members; m; m = m->next)
+            if (!task_value(m->type)) return 0;
+    return 1;
+}
+
+static Local *outer_local(CaptureScope *scope, const char *name) {
+    for (; scope; scope = scope->parent) {
+        Local *v = find_local(scope->outer,name);
+        if (v) return v;
+    }
+    return NULL;
+}
+
+static Local *local(Compiler *c, const char *name) {
+    Local *v = find_local(c->locals,name);
+    if (v || !c->capture) return v;
+    CaptureScope *scope = c->capture;
+    for (Capture *item = scope->first; item; item = item->next)
+        if (eq(item->local->name,name)) return item->local;
+    v = outer_local(scope,name);
+    if (!v) return NULL;
+    if (!scope->closure && !task_value(v->type))
+        syntax(c,format(c,"cannot capture shared mutable value %s in async",name));
+
+    Local *copy;
+    if (scope->closure) {
+        copy = arena(c,sizeof *copy);
+        *copy = (Local){.name = name, .type = v->type, .mutable = v->mutable,
+            .init_slot = slot(c,&types[TY_BOOL],0)};
+    } else {
+        Local *locals = c->locals;
+        unsigned depth = c->depth;
+        c->locals = NULL;
+        c->depth = 0;
+        copy = declare_local(c,name,v->type,0);
+        c->locals = locals;
+        c->depth = depth;
+    }
+    copy->initialized = 1;
+
+    Capture *item = arena(c,sizeof *item);
+    *item = (Capture){.local = copy, .index = scope->count++ + (scope->closure ? 4 : 0)};
+    *scope->last = item;
+    scope->last = &item->next;
+
+    Ir body = c->body;
+    c->body = scope->setup;
+    const char *source = field_address(c,scope->layout,"%captures",item->index);
+    if (scope->closure) copy->slot = source;
+    else {
+        const char *type = llvm_type(c,v->type);
+        const char *value = reg(c,format(c,"load %s, ptr %s",type,source));
+        emit(c,format(c,"store %s %s, ptr %s",type,value,copy->slot));
+    }
+    emit(c,format(c,"store i32 1, ptr %s",copy->init_slot));
+    scope->setup = c->body;
+    c->body = body;
+    return copy;
 }
 
 static Operand immediate(Type *type, const char *ir) { return (Operand){.type = type, .ir = ir}; }
@@ -232,25 +325,40 @@ static Operand cast(Compiler *c, Operand v, Type *to) {
             (unsigned_type(v.type) || v.type->kind == TY_BOOL ? "zext" : "sext");
     } else if (floating(v.type) && floating(to)) op = to->kind == TY_F64 ? "fpext" : "fptrunc";
     else if (integer(v.type) && floating(to)) op = unsigned_type(v.type) ? "uitofp" : "sitofp";
-    else if (floating(v.type) && integer(to)) op = unsigned_type(to) ? "fptoui" : "fptosi";
+    else if (floating(v.type) && integer(to)) {
+        int is_unsigned = unsigned_type(to);
+        double upper = (double)(UINT64_C(1) << (bits(to) - 1));
+        upper *= is_unsigned ? 2 : 1;
+        double lower = is_unsigned ? -1.0 : -upper;
+        // A fraction just below the signed minimum can still truncate to it.
+        int inclusive = !is_unsigned && bits(to) == 64;
+        if (!is_unsigned && !inclusive) lower -= 1.0;
+        const char *value = v.type->kind == TY_F32 ? reg(c,format(c,"fpext float %s to double",v.ir)) : v.ir;
+        const char *below = reg(c,format(c,"fcmp %s double %s, %.1f",inclusive ? "olt" : "ole",value,lower));
+        const char *above = reg(c,format(c,"fcmp uge double %s, %.1f",value,upper));
+        guard(c,reg(c,format(c,"or i1 %s, %s",below,above)));
+        op = is_unsigned ? "fptoui" : "fptosi";
+    }
     if (!op) syntax(c, "invalid numeric conversion");
     return immediate(to,reg(c,format(c,"%s %s %s to %s",op,llvm_type(c,v.type),v.ir,llvm_type(c,to))));
 }
 
 static Operand convert(Compiler *c, Operand v, Type *to) {
     if (same(v.type,to)) return v;
+    if (v.type->kind == TY_CLASS && to->kind == TY_CLASS &&
+        inheritance_distance(v.type->nominal,to->nominal) >= 0) return immediate(to,v.ir);
     if (v.type->kind == TY_ERROR_VALUE && to->kind == TY_RESULT) {
         Operand r = immediate(to,"zeroinitializer");
         r = insert(c,r,immediate(&types[TY_STRING],extract(c,v,0)),0);
         return insert(c,r,immediate(&types[TY_STRING],extract(c,v,1)),1);
     }
-    if (v.literal && (integer(to) || floating(to))) return immediate(to,number_ir(c,v.literal,to));
+    if (v.literal && (integer(v.type) || floating(v.type)) && (integer(to) || floating(to))) return immediate(to,number_ir(c,v.literal,to));
     if (v.literal && to->kind == TY_RESULT && v.type->kind == TY_RESULT &&
         (integer(to->element) || floating(to->element))) {
         return insert(c,immediate(to,"zeroinitializer"),
                       immediate(to->element,number_ir(c,v.literal,to->element)),2);
     }
-    syntax(c,format(c,"expected %s, found %s",type_names[to->kind],type_names[v.type->kind]));
+    syntax(c,format(c,"expected %s, found %s",type_name(to),type_name(v.type)));
 }
 
 static const char *predicate(Compiler *c, Operand v) {
@@ -292,6 +400,11 @@ static const char *runtime_declarations =
     "declare i32 @ion_compare(ptr, ptr)\n"
     "declare ptr @ion_concat(ptr, ptr)\n"
     "declare void @ion_init_args(i32, ptr)\n"
+    "declare ptr @ion_task_new(i64, i64, ptr, ptr)\n"
+    "declare ptr @ion_task_captures(ptr)\n"
+    "declare void @ion_task_start(ptr)\n"
+    "declare ptr @ion_task_await(ptr)\n"
+    "declare void @ion_task_drain()\n"
     "declare void @llvm.trap()\n"
     "declare void @ion_print_text(ptr)\n"
     "declare void @ion_print_bool(i32)\n"

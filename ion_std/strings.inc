@@ -62,6 +62,29 @@ int32_t ion_byte_at(Text *s, uint64_t index) {
     return index < s->header.len ? s->bytes[index] : -1;
 }
 
+Text *ion_string_from_int(int32_t value) {
+    char buffer[sizeof "-2147483648"];
+    snprintf(buffer, sizeof buffer, "%" PRId32, value);
+    return from(buffer);
+}
+
+int32_t ion_string_to_int(Text *s) {
+    const char *start = (const char *)s->bytes;
+    const char *digit = start + (*start == '+' || *start == '-');
+    char *end;
+    errno = 0;
+    intmax_t value = strtoimax(start, &end, 10);
+    if (*digit < '0' || *digit > '9' || end != start + s->header.len) {
+        fputs("string.to_int: expected a decimal integer\n", stderr);
+        abort();
+    }
+    if (errno == ERANGE || value < INT32_MIN || value > INT32_MAX) {
+        fputs("string.to_int: integer outside int range\n", stderr);
+        abort();
+    }
+    return (int32_t)value;
+}
+
 void ion_slice(Read *out, Text *s, uint64_t start, uint64_t end) {
     *out = (Read){0};
     if (start > end || end > s->header.len ||

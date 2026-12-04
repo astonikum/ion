@@ -4,12 +4,11 @@
 
 ```ion
 import std.io
-import std.str
 
 int main() {
     string greeting = "Привет, " + "мир"
     io.println(greeting)
-    io.println(str.len(greeting))
+    io.println(greeting.len())
     return 0
 }
 ```
@@ -25,16 +24,24 @@ int main() {
 
 Размеры одинаковы на всех поддерживаемых платформах. Прежние имена `i8`–`i64`, `u8`–`u64`, `f32` и `f64` остаются псевдонимами. В числовых литералах сохраняются суффиксы разрядности, например `255u8` и `1.5f32`.
 
+Явное приведение записывается как `(int)some_byte` или `int(some_byte)`. Чтобы привести результат выражения целиком, используйте скобки, например `(int)(first + second)`. При сужении целого сохраняются младшие биты. При преобразовании вещественного числа в целое дробная часть отбрасывается, а выход за диапазон после усечения и NaN прерывают выполнение.
+
 ## Строки
 
 `string` хранит неизменяемый текст в UTF-8. Переменной `mut string` можно присвоить другую строку. Литералы заключаются в двойные кавычки и поддерживают экранирование JSON, включая `\n`, `\"` и `\u0000`. Оператор `+` соединяет строки. Операторы `== != < <= > >=` сравнивают последовательности кодовых точек лексикографически с учётом регистра. Нормализация Unicode автоматически не выполняется.
 
-| Модуль | Функции |
+| Вызов | Результат |
 | --- | --- |
-| `std.str` | `len(string)` возвращает число кодовых точек типа `ulong`. Для `"🌍"` это 1, для `"🇷🇺"` это 2. |
-| `std.str` | `contains(s, needle)`, `starts_with(s, prefix)`, `ends_with(s, suffix)` возвращают `bool`. Сравнение учитывает регистр и поддерживает `\u0000`. |
-| `std.io` | `print(x)` и `println(x)` выводят строку, число или `bool`. `read_line()` возвращает `result<string>`, убирая завершающий LF или CRLF. |
-| `std.fs` | `read_text(path)` возвращает `result<string>`. `write_text(path, text)` создаёт или перезаписывает файл в UTF-8 и возвращает `result<void>`. Переводы строк сохраняются. |
+| `string()`, `string(text)` | Пустая строка или переданное строковое значение. |
+| `text.len()` | Число кодовых точек типа `ulong`. Для `"🌍"` это 1, для `"🇷🇺"` это 2. |
+| `text.contains(needle)`, `text.starts_with(prefix)`, `text.ends_with(suffix)` | Результат типа `bool`. Сравнение учитывает регистр и поддерживает `\u0000`. |
+| `text.byte_len()`, `text.byte_at(index)` | Длина UTF-8 в байтах типа `ulong` или байтовое значение от 0 до 255 типа `int`. За концом строки `byte_at` возвращает −1. |
+| `text.slice(start, end)` | `result<string>` для полуинтервала байтов. Границы должны попадать между кодовыми точками, ошибка имеет код `range`. |
+| `string.from_scalar(cp)` | Статический метод. Преобразует кодовую точку типа `int` в `result<string>`. Суррогаты и значения за пределами Unicode дают `range`. |
+| `string.from_int(value)` | Записывает значение типа `int` десятичными цифрами. |
+| `text.to_int()` | Возвращает `int`. Принимает десятичные цифры с необязательным знаком `+` или `-`. При неверном формате или выходе за диапазон `int` выполнение прерывается. |
+| `io.print(x)`, `io.println(x)`, `io.read_line()` | Модуль `std.io` выводит строку, число или `bool`. Чтение строки возвращает `result<string>` и убирает завершающий LF или CRLF. |
+| `fs.read_text(path)`, `fs.write_text(path, text)` | Модуль `std.fs` читает и записывает UTF-8, сохраняя переводы строк. Чтение возвращает `result<string>`, запись возвращает `result<void>`. |
 
 ## Результаты и ошибки
 
@@ -57,7 +64,13 @@ int main() {
 }
 ```
 
-`ok(value)` создаёт успешный результат, `ok()` соответствует `result<void>`. В функции с возвращаемым типом `result<T>` оператор `try` извлекает значение или сразу возвращает ту же ошибку. Для собственной ошибки можно написать `return error("message")` или `return error("code", "message")`. В первом случае код равен `"error"`.
+`result<T>` — специальный встроенный тип возврата функции или метода с двумя вариантами. `return ok(value)` возвращает значение типа `T`, а `return ok()` обозначает успех для `result<void>`. Ошибку можно вернуть через `return error("message")`, `return error("code", "message")` или `return error(err)`, где `err` получен в ветке `case error(err)`. При передаче одной строки код ошибки равен `"error"`.
+
+Компилятор выдаёт ошибку при использовании `result<T>` как типа переменной, параметра, поля или элемента коллекции, включая вывод типа переменной через `auto`. Вызовы `ok(...)` и `error(...)` допустимы только сразу после `return` в функции или методе с типом возврата `result<T>`. Прямой возврат значения или результата другого вызова также вызывает ошибку компиляции.
+
+`switch` разбирает оба варианта результата вызова. Внутри функции с типом возврата `result<T>` оператор `try` извлекает успешное значение или досрочно возвращает исходную ошибку. Для передачи результата другого вызова используйте `return ok(try other())`. Если `other()` возвращает `result<void>`, используйте `try other()` и затем `return ok()`.
+
+Те же правила возврата действуют в блоке `async<result<T>>`. Тип `task<result<T>>` описывает задачу, которая возвращает `result<T>`. Её результат доступен через `await`, например `try await pending`.
 
 Поля `err.code` и `err.message` — строки. Код `"eof"` означает конец ввода, `"not_found"` — отсутствие файла при чтении, `"invalid_utf8"` — ошибку кодировки, `"io"` — другую ошибку ввода-вывода. Пустая введённая строка и пустой файл дают `ok("")`.
 
@@ -66,10 +79,7 @@ int main() {
 
 | Вызов | Результат |
 | --- | --- |
-| `str.byte_len(s)`, `str.byte_at(s, index)` | Длина UTF-8 в байтах типа `ulong`. Байтовое значение от 0 до 255 типа `int` или −1 за концом. |
-| `str.from_scalar(cp)` | Преобразует кодовую точку типа `int` в `result<string>`. Суррогаты и значения за пределами Unicode дают `range`. |
 | `fs.canonical(path)` | Возвращает полный путь к существующему файлу или каталогу с разрешением символических ссылок, либо ошибку с кодом `path`. |
-| `str.slice(s, start, end)` | `result<string>` для полуинтервала байтов. Границы должны попадать между кодовыми точками, ошибка имеет код `range`. |
 | `fs.append_text(path, text)` | Добавляет UTF-8 в конец файла, при необходимости создаёт файл. Возвращает `result<void>`. |
 | `fs.temp_text(text)` | Возвращает путь к новому временному файлу как `result<string>`. При обычном завершении процесса runtime удаляет файл. |
 | `process.args()`, `process.windows()` | Массив `arrays<string>` с именем программы в позиции 0 и признак Windows соответственно. |
@@ -99,8 +109,6 @@ int main() {
 `T[N]` — встроенный тип массива из `N` элементов. Длина задаётся целым десятичным литералом и может быть нулевой. Массивы можно передавать в функции и возвращать из них по значению. Индексы начинаются с нуля и проверяются во время выполнения. Для изменения элемента объявите переменную с `mut`. Запись `T name[N]` тоже поддерживается для локальных переменных.
 
 ```ion
-import std.array
-
 int[3] increase_first(int[3] values) {
     mut int[3] copy = values
     copy[0] += 1
@@ -110,7 +118,7 @@ int[3] increase_first(int[3] values) {
 int main() {
     int[3] items = {10, 20, 30}
     int[3] changed = increase_first(items)
-    if (array.len(changed) != 3) { return 1 }
+    if (changed.len() != 3) { return 1 }
     return changed[0] - 11
 }
 ```
@@ -119,39 +127,34 @@ int main() {
 
 Коллекции принимают скалярные типы `string`, `bool`, целые и вещественные числа. Ключами `maps<K, V>` могут быть строки, целые числа и `bool`. При присваивании и передаче в функцию переменные делят одну коллекцию. Методы меняют её содержимое даже при неизменяемой привязке.
 
-| Модуль | Тип и конструктор | Операции |
+| Тип | Конструктор | Методы |
 | --- | --- | --- |
-| `std.array` | `arrays<T>`, `array.new<T>()` | `push(a, value)`, `pop(a)`, `get(a, index)`, `set(a, index, value)`, `insert(a, index, value)`, `remove(a, index)`, `join(a, separator)` для массива строк |
-| `std.stack` | `stacks<T>`, `stack.new<T>()` | `push(s, value)`, `peek(s)`, `pop(s)`. Последний добавленный элемент извлекается первым. |
-| `std.heap` | `heaps<T>`, `heap.new<T>()` | `push(h, value)`, `peek(h)`, `pop(h)`. Сначала извлекается минимальный элемент. Значения NaN извлекаются после остальных чисел. |
-| `std.map` | `maps<K, V>`, `map.new<K, V>()` | `set(m, key, value)` добавляет или заменяет значение, `get(m, key)` читает его, `has(m, key)` и `remove(m, key)` возвращают `bool`. |
+| `arrays<T>` | `arrays<T>()` | `push(value)`, `pop()`, `get(index)`, `set(index, value)`, `insert(index, value)`, `remove(index)`, `join(separator)` для массива строк. |
+| `stacks<T>` | `stacks<T>()` | `push(value)`, `peek()`, `pop()`. Последний добавленный элемент извлекается первым. |
+| `heaps<T>` | `heaps<T>()` | `push(value)`, `peek()`, `pop()`. Сначала извлекается минимальный элемент. Значения NaN извлекаются после остальных чисел. |
+| `maps<K, V>` | `maps<K, V>()` | `set(key, value)` добавляет или заменяет значение, `get(key)` читает его, `has(key)` и `remove(key)` возвращают `bool`. |
 
-Во всех четырёх модулях `len(collection)` возвращает `ulong`, а `clear(collection)` удаляет все элементы. Индексы растущего массива имеют тип `ulong`. `insert` допускает индекс, равный текущей длине. Чтение или удаление элемента возвращает `result<T>`, `array.set` и `array.insert` возвращают `result<void>`. Ошибки границ и чтение из пустого массива, стека или кучи дают код `range`. Отсутствующий ключ при `map.get` даёт `not_found`.
+Для всех четырёх типов `len()` возвращает `ulong`, а `clear()` удаляет все элементы. Индексы растущего массива имеют тип `ulong`. `insert` допускает индекс, равный текущей длине. Чтение или извлечение элемента возвращает `result<T>`. Методы массива `set` и `insert` возвращают `result<void>`. Ошибки границ и чтение из пустого массива, стека или кучи дают код `range`. Отсутствующий ключ при `map.get` даёт `not_found`.
 
-`array.new()`, `stack.new()` и `heap.new()` создают коллекции строк. Тип `strings` — псевдоним `arrays<string>`. При переходе со `std.list` замените импорт и вызовы `list.*` на `std.array` и `array.*`.
+`arrays()`, `stacks()` и `heaps()` создают коллекции строк. Тип `strings` и конструктор `strings()` эквивалентны `arrays<string>` и `arrays<string>()`. Встроенные типы и их методы доступны без импортов. Функции из `std.str`, `std.array`, `std.stack`, `std.heap` и `std.map` остаются доступны существующим программам.
 
 ```ion
-import std.array
-import std.heap
-import std.map
-import std.stack
-
 result<string> next_job() {
-    arrays<int> ids = array.new<int>()
-    array.push(ids, 42)
-    array.push(ids, 7)
+    arrays<int> ids = arrays<int>()
+    ids.push(42)
+    ids.push(7)
 
-    heaps<int> pending = heap.new<int>()
-    heap.push(pending, try array.get(ids, 0))
-    heap.push(pending, try array.get(ids, 1))
+    heaps<int> pending = heaps<int>()
+    pending.push(try ids.get(0))
+    pending.push(try ids.get(1))
 
-    maps<int, string> jobs = map.new<int, string>()
-    map.set(jobs, 7, "index")
-    map.set(jobs, 42, "export")
+    maps<int, string> jobs = maps<int, string>()
+    jobs.set(7, "index")
+    jobs.set(42, "export")
 
-    stacks<string> history = stack.new<string>()
-    stack.push(history, try map.get(jobs, try heap.pop(pending)))
-    return stack.pop(history)
+    stacks<string> history = stacks<string>()
+    history.push(try jobs.get(try pending.pop()))
+    return history.pop()
 }
 ```
 
@@ -175,7 +178,6 @@ result<string> next_job() {
 Команды записи, удаления и переименования файлов, изменения каталога и окружения возвращают `result<void>`. Для новых операций с файлами среди кодов ошибок есть `not_found`, `permission`, `already_exists`, `invalid_argument` и `io`.
 
 ```ion
-import std.array
 import std.fs
 import std.path
 import std.process
@@ -186,9 +188,9 @@ result<ulong> write_sample() {
     string folder = path.join(work, "output")
     try fs.mkdir_all(folder)
 
-    arrays<ubyte> bytes = array.new<ubyte>()
-    array.push(bytes, 0)
-    array.push(bytes, 255)
+    arrays<ubyte> bytes = arrays<ubyte>()
+    bytes.push(0)
+    bytes.push(255)
 
     ulong start = try time.monotonic_ns()
     try fs.write_bytes(path.join(folder, "sample.bin"), bytes)

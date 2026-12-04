@@ -9,10 +9,12 @@ typedef struct Module Module;
 typedef struct Package Package;
 typedef struct Type Type;
 typedef struct Function Function;
+typedef struct Nominal Nominal;
+typedef struct Member Member;
 
 enum Kind { TY_VOID, TY_BOOL, TY_I8, TY_I16, TY_I32, TY_I64, TY_U8, TY_U16, TY_U32, TY_U64, TY_F32, TY_F64,
-            TY_STRING, TY_RESULT, TY_ERROR_VALUE, TY_FIXED, TY_ARRAY, TY_STACK, TY_HEAP, TY_MAP };
-struct Type { enum Kind kind; Type *element, *key; uint64_t count; };
+            TY_STRING, TY_RESULT, TY_ERROR_VALUE, TY_FIXED, TY_ARRAY, TY_STACK, TY_HEAP, TY_MAP, TY_CLASS, TY_STRUCT, TY_ENUM, TY_TASK, TY_C_PTR, TY_FN };
+struct Type { enum Kind kind; Type *element, *key; uint64_t count; Nominal *nominal; Type **parameters; };
 static Type types[] = {
     [TY_VOID] = {.kind = TY_VOID}, [TY_BOOL] = {.kind = TY_BOOL},
     [TY_I8] = {.kind = TY_I8}, [TY_I16] = {.kind = TY_I16},
@@ -21,21 +23,44 @@ static Type types[] = {
     [TY_U32] = {.kind = TY_U32}, [TY_U64] = {.kind = TY_U64},
     [TY_F32] = {.kind = TY_F32}, [TY_F64] = {.kind = TY_F64},
     [TY_STRING] = {.kind = TY_STRING}, [TY_ERROR_VALUE] = {.kind = TY_ERROR_VALUE},
+    [TY_C_PTR] = {.kind = TY_C_PTR},
 };
 
 typedef struct { const char *name; Type *type; int mutable, moved; } Parameter;
+struct Member {
+    Member *next;
+    const char *name;
+    Type *type;
+    unsigned index;
+    int64_t value;
+    int public;
+};
+struct Nominal {
+    Nominal *next, *base;
+    Module *module;
+    const char *name, *layout, *vtable;
+    Type type;
+    Member *members;
+    Function *methods, *constructors;
+    size_t start;
+    unsigned fields, virtuals, state;
+    int public;
+};
 struct Function {
-    Function *next;
+    Function *next, *foreign_next;
     Module *module;
     const char *name, *symbol;
     Type *type;
     Parameter *params;
     size_t count, body;
-    int public;
+    Nominal *owner;
+    unsigned dispatch;
+    int public, constructor, is_static, override, foreign;
 };
 typedef struct Binding {
     struct Binding *next;
     const char *name, *path;
+    size_t position;
     int kind, public;
     Module *module;
 } Binding;
@@ -49,6 +74,7 @@ struct Module {
     int active;
     Binding *bindings;
     Function *functions;
+    Nominal *types;
 };
 typedef struct Dependency {
     struct Dependency *next;
@@ -56,11 +82,12 @@ typedef struct Dependency {
     Package *package;
 } Dependency;
 struct Package {
-    Package *next;
+    Package *next, *link_next;
     Text *manifest, *entry;
     const char *name;
     Module *root;
     Dependency *dependencies;
+    Strings *c_inputs, *c_link;
     int active;
 };
 typedef struct Local {
@@ -70,6 +97,19 @@ typedef struct Local {
     unsigned depth;
     int mutable, initialized;
 } Local;
+typedef struct Capture {
+    struct Capture *next;
+    Local *local;
+    unsigned index;
+} Capture;
+typedef struct CaptureScope {
+    struct CaptureScope *parent;
+    Local *outer;
+    Capture *first, **last;
+    const char *layout;
+    Ir setup;
+    unsigned count, closure;
+} CaptureScope;
 typedef struct Control {
     struct Control *outer;
     const char *stop, *next;
@@ -77,17 +117,18 @@ typedef struct Control {
 } Control;
 typedef struct {
     Memory *memory;
-    Ir output, globals, declarations, body, slots;
+    Ir output, globals, declarations, task_types, workers, body, slots;
     Module *modules, *module;
-    Package *packages;
+    Package *packages, *link_packages;
     Token *tokens;
     size_t pos, token_count;
     const char *file;
     char diagnostic[2048];
     jmp_buf failed;
-    Function *fn;
+    Function *fn, *foreign_functions;
     Local *locals, *allocated;
     Control *control;
+    CaptureScope *capture;
     unsigned module_id, serial, global_id, depth, expression_depth, statement_depth;
     int terminated;
 } Compiler;
@@ -95,7 +136,7 @@ typedef struct {
     Type *type;
     const char *ir, *literal, *address;
     Local *local;
-    int moved;
+    int moved, member, called;
 } Operand;
 
 static void *arena(Compiler *c, size_t size) {
@@ -237,7 +278,8 @@ static Token *tokenize(Compiler *c, Text *source, size_t *count) {
         } else {
             ++i;
             if ((s[i] == '=' && strchr("+-=<>!", s[first])) ||
-                (s[i] == s[first] && strchr(".+-&|", s[first]))) ++i;
+                (s[i] == s[first] && strchr(".+-&|", s[first])) ||
+                (s[first] == '-' && s[i] == '>')) ++i;
         }
         for (size_t at = first; at < i; ++at) {
             if (s[at] == '\n') { ++line; column = 1; }
@@ -346,10 +388,12 @@ static Text *decode(Compiler *c, const char *s) {
 }
 
 static const char *type_names[] = {"void","bool","i8","i16","i32","i64","u8","u16","u32","u64",
-    "f32","f64","string","result","error","fixed","arrays","stacks","heaps","maps"};
+    "f32","f64","string","result","error","fixed","arrays","stacks","heaps","maps",
+    [TY_TASK] = "task", [TY_C_PTR] = "c_ptr", [TY_FN] = "fn"};
 static const char *type_aliases[] = {"byte","short","int","long","ubyte","ushort","uint","ulong","float","double"};
 
 static int scalar_kind(const char *name) {
+    if (eq(name, "c_ptr")) return TY_C_PTR;
     for (int i = TY_VOID; i <= TY_STRING; ++i) if (eq(type_names[i], name)) return i;
     for (int i = TY_I8; i <= TY_F64; ++i) if (eq(type_aliases[i - TY_I8], name)) return i;
     return -1;
@@ -357,14 +401,36 @@ static int scalar_kind(const char *name) {
 
 static Type *type_of(Compiler *c, enum Kind kind, Type *element, Type *key, uint64_t count) {
     Type *t = arena(c, sizeof *t);
-    *t = (Type){kind, element, key, count};
+    *t = (Type){.kind = kind, .element = element, .key = key, .count = count};
     return t;
+}
+
+static Type *function_type(Compiler *c, Type *result, Type **parameters, size_t count) {
+    Type *type = type_of(c,TY_FN,result,NULL,count);
+    if (count) {
+        type->parameters = arena(c,count * sizeof *parameters);
+        memcpy(type->parameters,parameters,count * sizeof *parameters);
+    }
+    return type;
 }
 
 static int same(Type *a, Type *b) {
     if (a == b) return 1;
-    if (!a || !b || a->kind != b->kind || a->count != b->count) return 0;
+    if (!a || !b || a->kind != b->kind || a->nominal != b->nominal || a->count != b->count) return 0;
+    if (a->kind == TY_FN)
+        for (size_t i = 0; i < a->count; ++i)
+            if (!same(a->parameters[i],b->parameters[i])) return 0;
     return same(a->element, b->element) && same(a->key, b->key);
+}
+
+static const char *type_name(Type *t) {
+    return t->nominal ? t->nominal->name : type_names[t->kind];
+}
+
+static int inheritance_distance(Nominal *child, Nominal *base) {
+    int distance = 0;
+    for (; child; child = child->base, ++distance) if (child == base) return distance;
+    return -1;
 }
 
 static int integer(Type *t) { return t->kind >= TY_I8 && t->kind <= TY_U64; }
@@ -376,6 +442,9 @@ static int collection_type(Type *t) { return t->kind >= TY_ARRAY && t->kind <= T
 static const char *llvm_type(Compiler *c, Type *t) {
     if (integer(t) || t->kind == TY_BOOL) return format(c, "i%d", bits(t));
     if (t->kind == TY_VOID) return "void";
+    if (t->kind == TY_ENUM) return "i32";
+    if (t->kind == TY_CLASS || t->kind == TY_TASK || t->kind == TY_C_PTR || t->kind == TY_FN) return "ptr";
+    if (t->kind == TY_STRUCT) return t->nominal->layout;
     if (t->kind == TY_STRING || collection_type(t)) return "ptr";
     if (t->kind == TY_F32) return "float";
     if (t->kind == TY_F64) return "double";
@@ -397,32 +466,55 @@ static Type *fixed_length(Compiler *c, Type *element) {
     return type_of(c, TY_FIXED, element, NULL, length);
 }
 
-static Type *parse_type(Compiler *c, unsigned depth) {
+static Nominal *resolve_type(Compiler *c, Module *m, const char *name, int external, unsigned depth);
+
+static Type *parse_type(Compiler *c, unsigned depth, int allow_result) {
     if (depth > 64) syntax(c, "type nesting exceeds 64 levels");
-    const char *name = identifier(c);
+    size_t start = c->pos;
+    const char *name = qualified(c);
     int kind = scalar_kind(name);
     Type *t;
     if (kind >= 0) t = &types[kind];
     else if (eq(name, "strings")) t = type_of(c, TY_ARRAY, &types[TY_STRING], NULL, 0);
-    else {
-        kind = eq(name, "result") ? TY_RESULT : -1;
+    else if (eq(name,"fn")) {
+        need(c,"<");
+        Type *result = parse_type(c,depth + 1,1);
+        Type *parameters[128];
+        size_t count = 0;
+        while (take(c,",")) {
+            if (count == sizeof parameters / sizeof *parameters) syntax(c,"too many function parameters");
+            Type *parameter = parse_type(c,depth + 1,0);
+            if (parameter->kind == TY_VOID) syntax(c,"parameter cannot have type void");
+            parameters[count++] = parameter;
+        }
+        need(c,">");
+        t = function_type(c,result,parameters,count);
+    } else {
+        kind = eq(name, "result") ? TY_RESULT : eq(name, "task") && at(c,"<") ? TY_TASK : -1;
         for (int i = TY_ARRAY; i <= TY_MAP; ++i) if (eq(name, type_names[i])) kind = i;
         if (kind < 0) {
-            --c->pos;
-            syntax(c, format(c, "unknown type %s", name));
+            Nominal *named = resolve_type(c,c->module,name,0,0);
+            if (!named) {
+                c->pos = start;
+                syntax(c, format(c, "unknown type %s", name));
+            }
+            t = &named->type;
+            return take(c,"[") ? fixed_length(c,t) : t;
         }
+        if (kind == TY_RESULT && !allow_result)
+            syntax(c, "result<T> is only allowed as a return type");
         need(c, "<");
-        Type *key = NULL, *value = parse_type(c, depth + 1);
+        Type *key = NULL, *value = parse_type(c, depth + 1, kind == TY_TASK);
         if (kind == TY_MAP) {
             key = value;
             need(c, ",");
-            value = parse_type(c, depth + 1);
+            value = parse_type(c, depth + 1, 0);
             if (key->kind != TY_STRING && key->kind != TY_BOOL && !integer(key))
                 syntax(c, "map key must be a string, integer or bool");
         }
         need(c, ">");
-        if ((kind == TY_RESULT && (value->kind == TY_FIXED || value->kind == TY_RESULT)) ||
-            (kind != TY_RESULT && (value->kind < TY_BOOL || value->kind > TY_STRING)))
+        if ((kind == TY_RESULT && value->kind == TY_FIXED) ||
+            (kind != TY_RESULT && kind != TY_TASK && (value->kind < TY_BOOL || value->kind > TY_STRING)))
             syntax(c, "invalid generic type argument");
         t = type_of(c, kind, value, key, 0);
     }
