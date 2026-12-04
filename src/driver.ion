@@ -1,3 +1,4 @@
+import build_options
 import std.io
 import std.str
 import std.fs
@@ -30,9 +31,12 @@ result<i32> scan(string source) {
 
 
 public result<i32> run_cli() {
-    strings args = process.args()
-    if (list.len(args) < 3) { return error("usage: ion-bootstrap tokens|compile|build|run|llvm|bootstrap SOURCE") }
-    string mode = try list.get(args, 1)
+    strings raw = process.args()
+    if (list.len(raw) < 2) { return error("usage: ion-bootstrap tokens|compile|build|run|llvm|bootstrap SOURCE") }
+    string mode = try list.get(raw, 1)
+    strings flags = list.new()
+    strings args = try build_options.parse(raw, mode, flags)
+    if (list.len(args) < 3) { return error("expected source path") }
     string path = try list.get(args, 2)
     if (mode == "tokens") { return scan(try fs.read_text(path)) }
     if (mode == "compile") {
@@ -41,7 +45,7 @@ public result<i32> run_cli() {
         return ok(0)
     }
     if (mode == "build" || mode == "run" || mode == "llvm" || mode == "bootstrap") {
-        return build_task.execute(args, mode, path)
+        return build_task.execute(args, mode, path, flags)
     }
     return error("unknown command")
 }

@@ -1,9 +1,10 @@
+import build_options
 import projects
 import std.fs
 import std.list
 import std.process
 
-public result<i32> execute(strings args, string mode, string path) {
+public result<i32> execute(strings args, string mode, string path, strings flags) {
     if (list.len(args) < 5) { return error("expected SOURCE OUTPUT SDK [CXX ...]") }
     string output = try list.get(args, 3)
     string sdk = try list.get(args, 4)
@@ -18,6 +19,8 @@ public result<i32> execute(strings args, string mode, string path) {
         j++
     }
     if (list.len(cmd) == 0) { list.push(cmd, "clang++") }
+    mut u64 f = 0
+    while (f < list.len(flags)) { list.push(cmd, try list.get(flags, f)); f++ }
     list.push(cmd, "-std=c++17")
     list.push(cmd, "-I")
     list.push(cmd, sdk)
@@ -32,7 +35,7 @@ public result<i32> execute(strings args, string mode, string path) {
         list.push(cmd, "-x")
         list.push(cmd, "none")
         list.push(cmd, sdk + "/runtime.o")
-        if (process.windows()) { list.push(cmd, "-lshell32") }
+        if (try build_options.windows_target(flags, process.windows())) { list.push(cmd, "-lshell32") }
     }
     list.push(cmd, "-o")
     list.push(cmd, output)

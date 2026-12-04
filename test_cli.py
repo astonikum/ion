@@ -26,6 +26,20 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaises(Error):
                 create_project(parent, 'sample')
 
+    def test_build_options_are_local(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from ion_cli import main
+        for flag, value in [('--target', 'x86_64-linux-gnu'), ('--profile', 'release')]:
+            for args in ([flag, value, 'build'], *([task, flag, value] for task in
+                         ('run', 'execute', 'clean', 'init', 'lsp', 'custom', 'file.ion'))):
+                with self.subTest(args=args), patch.object(sys, 'argv', ['ion', *args]), patch(
+                    'ion_cli.project'
+                ) as project, redirect_stderr(StringIO()), self.assertRaises(SystemExit) as error:
+                    main()
+                self.assertEqual(error.exception.code, 2)
+                project.assert_not_called()
+
     def test_composition(self):
         tasks = {'run': ['task.build', 'task.execute'], 'all': ['task.run', 'task.clean']}
         self.assertEqual(task_plan('all', tasks), ['build', 'execute', 'clean'])

@@ -15,12 +15,14 @@
 ./ion-bootstrap compile hello.ion > hello.cpp
 ./ion-bootstrap build hello.ion hello . zig c++
 ./ion-bootstrap llvm hello.ion hello.ll . zig c++
-./ion-bootstrap build app/ion.json app-bin . zig c++
+./ion-bootstrap build --profile release app/ion.json app-bin . zig c++
 ./ion-bootstrap run app/ion.json app-bin . zig c++ -- "аргумент с пробелами"
-./ion-bootstrap bootstrap bootstrap/ion.json next-ion . zig c++
+./ion-bootstrap bootstrap ion.json next-ion . zig c++
 ```
 
 Команда `bootstrap` принимает путь к манифесту или корневому модулю компилятора из репозитория. Третьим аргументом команд сборки служит каталог с `runtime.o`, `ion_bootstrap.hpp` и заголовками в `sdk/`. Тулчейн должен соответствовать таргету этого объектного файла. Без явного тулчейна запускается `clang++`.
+
+Команда `build` принимает `--profile debug|release` и `--target TRIPLE`. Для указанного таргета нужен соответствующий `runtime.o` в SDK. Аргументы программы для `run` передаются после `--`.
 
 ## Проекты
 

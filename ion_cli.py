@@ -150,12 +150,21 @@ def project(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Run an ION project task')
-    parser.add_argument('task')
-    parser.add_argument('--profile', default='debug')
-    parser.add_argument('--target')
+    argv = sys.argv[1:]
+    if argv[:1] == ['build']:
+        parser = argparse.ArgumentParser(prog=f'{Path(sys.argv[0]).name} build', description='Build an ION project',
+                                         allow_abbrev=False)
+        parser.add_argument('--profile', default='debug')
+        parser.add_argument('--target')
+        args = parser.parse_args(argv[1:])
+        args.task = 'build'
+    else:
+        parser = argparse.ArgumentParser(description='Run an ION project task', epilog='Use build --help for build options.')
+        parser.add_argument('task', help='a built-in command or project task')
+        parser.set_defaults(profile='debug', target=None)
+        args = parser.parse_args(argv)
     try:
-        return project(parser.parse_args())
+        return project(args)
     except subprocess.CalledProcessError as err:
         return err.returncode
     except (Error, OSError, UnicodeError, json.JSONDecodeError) as err:

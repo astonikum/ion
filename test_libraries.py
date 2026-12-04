@@ -73,7 +73,7 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(len(set(cache.glob('*.o')) - initial), 1)
         self.assertEqual(len(set(cache.glob('*.a')) - archives.keys()), 1)
         before_release = set(cache.glob('*.a'))
-        self.cli(self.app, 'run', 44, '--profile', 'release')
+        self.cli(self.app, 'build', 0, '--profile', 'release')
         self.assertEqual(len(set(cache.glob('*.a')) - before_release), 3)
         (self.base/'src/math.ion').write_text('public i32 increment(move i32 x){return x+2;}')
         self.assertIn('explicit move', self.cli(self.app, 'build', 1).stderr)

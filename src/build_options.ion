@@ -1,0 +1,55 @@
+import std.list
+import std.str
+
+public result<strings> parse(strings raw, string mode, strings flags) {
+    strings args = list.new()
+    list.push(args, try list.get(raw, 0))
+    list.push(args, mode)
+    mut u64 i = 2
+    mut bool program_args = false
+    while (i < list.len(raw)) {
+        string arg = try list.get(raw, i)
+        i++
+        if (mode == "run" && arg == "--") { program_args = true }
+        mut string key = arg
+        mut u64 equals = 0
+        while (equals < str.byte_len(arg) && str.byte_at(arg, equals) != 61) { equals++ }
+        if (equals < str.byte_len(arg)) { key = try str.slice(arg, 0, equals) }
+        if (program_args || (key != "--profile" && key != "--target")) { list.push(args, arg); continue }
+        if (mode != "build") { return error(key + " is only valid for build") }
+        mut string value = ""
+        if (equals < str.byte_len(arg)) { value = try str.slice(arg, equals + 1, str.byte_len(arg)) }
+        else {
+            if (i == list.len(raw)) { return error("expected value for " + key) }
+            value = try list.get(raw, i)
+            i++
+        }
+        if (value == "" || str.byte_at(value, 0) == 45) { return error("expected value for " + key) }
+        if (key == "--target") { list.push(flags, "--target=" + value) }
+        else if (value == "debug") { list.push(flags, "-O0"); list.push(flags, "-g") }
+        else if (value == "release") { list.push(flags, "-O2") }
+        else { return error("unknown profile: " + value) }
+    }
+    return ok(args)
+}
+
+public result<bool> windows_target(strings flags, bool host_windows) {
+    mut bool windows = host_windows
+    mut u64 i = 0
+    while (i < list.len(flags)) {
+        string flag = try list.get(flags, i)
+        if (str.byte_len(flag) > 9 && try str.slice(flag, 0, 9) == "--target=") {
+            windows = false
+            mut u64 start = 9
+            while (start < str.byte_len(flag)) {
+                mut u64 end = start
+                while (end < str.byte_len(flag) && str.byte_at(flag, end) != 45) { end++ }
+                string part = try str.slice(flag, start, end)
+                if (part == "windows" || part == "mingw32") { windows = true }
+                start = end + 1
+            }
+        }
+        i++
+    }
+    return ok(windows)
+}

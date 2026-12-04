@@ -35,7 +35,16 @@ class BootstrapProjectTests(unittest.TestCase):
         app = package('app', 'import left as l; import right; i32 main(){return l.value()+right.value()}',
                       [('left', 'left'), ('right', 'right')], 'bin')
         output = work / 'project.exe'
-        subprocess.run([compiler, 'build', app, output, sdk, *cxx], check=True)
+        target = subprocess.check_output([*cxx, '-dumpmachine'], text=True).strip()
+        if cxx[-1] == 'c++':
+            target = target.replace('-unknown-', '-')
+        subprocess.run([compiler, 'build', '--profile=release', '--target', target,
+                        app, output, sdk, *cxx], check=True)
+        for task in ('run', 'tokens', 'compile', 'llvm', 'bootstrap'):
+            for flag in ('--profile=debug', '--target=' + target):
+                rejected = subprocess.run([compiler, task, app, flag], capture_output=True)
+                self.assertEqual(rejected.returncode, 1)
+                self.assertIn(b'only valid for build', rejected.stdout + rejected.stderr)
         self.assertEqual(subprocess.run([output]).returncode, 42)
         app_source = app.parent / 'src/тест.ion'
         app_source.write_text('''import std.list

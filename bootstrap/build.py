@@ -20,8 +20,8 @@ def build(work):
         cxx = [*cc[:-1], 'c++']
     else:
         cxx = [str(Path(cc[0]).with_name('clang++' + Path(cc[0]).suffix))]
-    shutil.copytree(BOOT / 'src', work / 'src')
-    shutil.copyfile(BOOT / 'ion.json', work / 'ion.json')
+    shutil.copytree(ROOT / 'src', work / 'src')
+    shutil.copyfile(ROOT / 'ion.json', work / 'ion.json')
     env = {**os.environ, 'PYTHONPATH': str(ROOT)}
     subprocess.run([sys.executable, '-c', 'from ion_cli import main; raise SystemExit(main())', 'build'],
                    cwd=work, env=env, check=True, stdout=subprocess.DEVNULL)
