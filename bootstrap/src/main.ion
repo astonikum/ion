@@ -1,11 +1,20 @@
 import std.io
 public export lexer
+public export json_text
 public export literals
 public export branches
 public export arrays
 public export emitter
+public export paths
+public export json
+public export directives
 public export interface
+public export module_declarations
+public export symbols
 public export modules
+public export manifest
+public export projects
+public export build_task
 export driver
 
 i32 main() {

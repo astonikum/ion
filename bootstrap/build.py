@@ -31,7 +31,7 @@ def build(work):
     shutil.copytree(BOOT / 'sdk', sdk / 'sdk')
     shutil.copyfile(BOOT / 'ion_bootstrap.hpp', sdk / 'ion_bootstrap.hpp')
     subprocess.run([*cc, '-c', str(ROOT / 'ion_std/runtime.c'), '-o', str(sdk / 'runtime.o')], check=True)
-    source = work / 'src/main.ion'
+    source = work / 'ion.json'
     stage1 = work / ('stage 1' + SUFFIX)
     stage2 = sdk / ('ion-bootstrap' + SUFFIX)
     for compiler, output in [(seed, stage1), (stage1, stage2)]:

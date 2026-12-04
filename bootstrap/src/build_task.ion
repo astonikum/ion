@@ -1,0 +1,48 @@
+import projects
+import std.fs
+import std.list
+import std.process
+
+public result<i32> execute(strings args, string mode, string path) {
+    if (list.len(args) < 5) { return error("expected SOURCE OUTPUT SDK [CXX ...]") }
+    string output = try list.get(args, 3)
+    string sdk = try list.get(args, 4)
+    string code = try projects.translate(path)
+    string tmp = try fs.temp_text(code)
+    strings cmd = list.new()
+    mut u64 j = 5
+    while (j < list.len(args)) {
+        string arg = try list.get(args, j)
+        if (mode == "run" && arg == "--") { j++; break }
+        list.push(cmd, arg)
+        j++
+    }
+    if (list.len(cmd) == 0) { list.push(cmd, "clang++") }
+    list.push(cmd, "-std=c++17")
+    list.push(cmd, "-I")
+    list.push(cmd, sdk)
+    if (mode == "llvm") {
+        list.push(cmd, "-S")
+        list.push(cmd, "-emit-llvm")
+    }
+    list.push(cmd, "-x")
+    list.push(cmd, "c++")
+    list.push(cmd, "-")
+    if (mode != "llvm") {
+        list.push(cmd, "-x")
+        list.push(cmd, "none")
+        list.push(cmd, sdk + "/runtime.o")
+        if (process.windows()) { list.push(cmd, "-lshell32") }
+    }
+    list.push(cmd, "-o")
+    list.push(cmd, output)
+    i32 status = try process.run_input(cmd, tmp)
+    if (status != 0 || mode != "run") { return ok(status) }
+    strings command = list.new()
+    list.push(command, try fs.canonical(output))
+    while (j < list.len(args)) {
+        list.push(command, try list.get(args, j))
+        j++
+    }
+    return process.run(command)
+}

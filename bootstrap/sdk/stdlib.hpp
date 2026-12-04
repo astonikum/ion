@@ -3,6 +3,13 @@
 #include <cmath>
 
 namespace ion_str {
+inline ion_result<ion_string> ion_from_scalar(ion_i32 cp) {
+    NativeScope scope;
+    ReadResult r{};
+    ::ion_from_scalar(&r, cp);
+    if (r.code) return ion_error(unpack(r.code), unpack(r.message));
+    return unpack(r.value);
+}
 inline ion_u64 ion_len(const ion_string& s) {
     return std::count_if(s.begin(), s.end(), [](unsigned char c) { return (c & 192) != 128; });
 }

@@ -73,3 +73,20 @@ void ion_slice(Read *out, Text *s, uint64_t start, uint64_t end) {
     out->value = text(end - start);
     memcpy(out->value->bytes, s->bytes + start, end - start);
 }
+
+void ion_from_scalar(Read *out, int32_t cp) {
+    *out = (Read){0};
+    if (cp < 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+        out->code = from("range");
+        out->message = from("Invalid Unicode scalar");
+        return;
+    }
+    size_t n = cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+    Text *s = text(n);
+    for (size_t i = n - 1; i > 0; --i) {
+        s->bytes[i] = 128 | (cp & 63);
+        cp >>= 6;
+    }
+    s->bytes[0] = (unsigned char)(cp | (n == 1 ? 0 : n == 2 ? 192 : n == 3 ? 224 : 240));
+    out->value = s;
+}

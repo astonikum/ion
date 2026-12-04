@@ -17,6 +17,8 @@ std::uint64_t ion_list_len(NativeList *);
 NativeList *ion_list_new();
 void ion_list_push(NativeList *, NativeText *);
 void ion_list_get(ReadResult *, NativeList *, std::uint64_t);
+void ion_canonical(ReadResult *, NativeText *);
+void ion_from_scalar(ReadResult *, std::int32_t);
 void ion_temp_text(ReadResult *, NativeText *);
 void ion_write(Status *, NativeText *, NativeText *);
 void ion_append(Status *, NativeText *, NativeText *);

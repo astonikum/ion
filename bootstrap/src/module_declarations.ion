@@ -1,0 +1,48 @@
+import directives
+import lexer
+import std.list
+import std.str
+
+// Each directive contributes its kind, original path expression and visibility.
+public result<strings> read(string source) {
+    strings declarations = list.new()
+    mut u64 i = 0
+    mut i32 depth = 0
+    mut bool exposed = false
+    while (i < str.byte_len(source)) {
+        u64 end = lexer.end_of_token(source, i)
+        string word = try str.slice(source, i, end)
+        i = end
+        if (lexer.trivia(word)) { continue }
+        if (depth == 0) {
+            if (word == "public") { exposed = true; continue }
+            if (word == "import" || word == "export" || word == "use") {
+                strings parts = list.new()
+                u64 last = try directives.parse(source, end, parts)
+                list.push(declarations, word)
+                list.push(declarations, try str.slice(source, end, last))
+                if (exposed) { list.push(declarations, "public") }
+                else { list.push(declarations, "") }
+                i = last
+            }
+            exposed = false
+        }
+        if (word == "{") { depth++ }
+        if (word == "}") { depth-- }
+    }
+    return ok(declarations)
+}
+
+public result<strings> public_children(strings declarations) {
+    strings children = list.new()
+    mut u64 i = 0
+    while (i < list.len(declarations)) {
+        if (try list.get(declarations, i) == "export" && try list.get(declarations, i + 2) == "public") {
+            strings parts = list.new()
+            u64 end = try directives.parse(try list.get(declarations, i + 1), 0, parts)
+            list.push(children, try list.get(parts, 0))
+        }
+        i = i + 3
+    }
+    return ok(children)
+}

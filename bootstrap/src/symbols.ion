@@ -1,0 +1,21 @@
+import std.list
+
+public string id(string prefix, u64 index) {
+    mut u64 n = index
+    mut string id = prefix
+    while (n > 0) {
+        if (n % 2 == 0) { id = id + "a" } else { id = id + "b" }
+        n = n / 2
+    }
+    return id
+}
+
+public result<bool> contains(strings names, string name) {
+    mut u64 i = 0
+    while (i < list.len(names)) {
+        string entry = try list.get(names, i)
+        if (entry == name) { return ok(true) }
+        i++
+    }
+    return ok(false)
+}

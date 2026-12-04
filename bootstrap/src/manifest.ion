@@ -1,0 +1,45 @@
+import json
+import json_text
+import std.list
+import std.str
+import lexer
+
+public result<string> text(strings fields, string key, string fallback) {
+    string raw = try json.field(fields, key)
+    if (raw == "") { return ok(fallback) }
+    return json_text.decode(raw)
+}
+
+public result<strings> dependencies(strings fields) {
+    string raw = try json.field(fields, "dependencies")
+    if (raw == "") { return ok(list.new()) }
+    return json.object(raw)
+}
+
+public result<string> dependency_path(string spec) {
+    strings fields = try json.object(spec)
+    string path = try text(fields, "path", "")
+    if (list.len(fields) != 2 || path == "") { return error("dependency requires a local path") }
+    return ok(path)
+}
+
+public bool identifier(string name) {
+    if (!lexer.letter(str.byte_at(name, 0))) { return false }
+    mut u64 i = 1
+    while (i < str.byte_len(name)) {
+        i32 c = str.byte_at(name, i)
+        if (!lexer.letter(c) && !lexer.digit(c)) { return false }
+        i++
+    }
+    return true
+}
+
+public bool is_manifest(string path) {
+    u64 length = str.byte_len(path)
+    if (length < 8) { return false }
+    if (length > 8 && str.byte_at(path, length - 9) != 47 && str.byte_at(path, length - 9) != 92) { return false }
+    switch(str.slice(path, length - 8, length)) {
+        case ok(name): return name == "ion.json"
+        case error(err): return false
+    }
+}

@@ -85,3 +85,4 @@ typedef struct { Text *code, *message; } Status;
 #include "process.inc"
 #include "tempfiles.inc"
 #include "io.inc"
+#include "paths.inc"

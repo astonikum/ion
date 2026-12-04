@@ -1,0 +1,72 @@
+import symbols
+import interface
+import json
+import manifest
+import modules
+import paths
+import std.fs
+import std.list
+
+result<string> package(string path, bool root, strings active, strings done, strings owners, strings units) {
+    string identity = try fs.canonical(path)
+    if (try symbols.contains(active, identity)) { return error("package cycle: " + path) }
+    mut u64 index = 0
+    while (index < list.len(done)) {
+        if (try list.get(done, index) == identity) { return ok(symbols.id("package_", index)) }
+        index++
+    }
+    list.push(active, identity)
+    strings fields = try json.object(try fs.read_text(path))
+    string kind = try manifest.text(fields, "kind", "bin")
+    if (kind != "lib" && kind != "bin") { return error("expected kind bin or lib") }
+    if (!root && kind != "lib") { return error("dependency must have kind lib: " + path) }
+    if (root && kind == "lib") { return error("bootstrap requires an executable root package") }
+    string name = try manifest.text(fields, "name", try paths.package_name(identity))
+    if (name == "") { return error("empty package name") }
+    if (try symbols.contains(owners, name)) { return error("conflicting package: " + name) }
+    list.push(owners, name)
+    string dir = try paths.directory(path)
+    strings deps = try manifest.dependencies(fields)
+    strings aliases = list.new()
+    strings bindings = list.new()
+    mut u64 i = 0
+    while (i < list.len(deps)) {
+        string alias = try list.get(deps, i)
+        if (!manifest.identifier(alias)) { return error("invalid dependency alias: " + alias) }
+        string spec = try list.get(deps, i + 1)
+        string relative = try manifest.dependency_path(spec)
+        string dep = try package(paths.join(dir, relative) + "/ion.json", false, active, done, owners, units)
+        list.push(aliases, alias)
+        list.push(bindings, "namespace ion_" + alias + " = " + dep + ";")
+        i = i + 2
+    }
+    mut string fallback = "src/main.ion"
+    if (kind == "lib") { fallback = "src/lib.ion" }
+    string entry = try manifest.text(fields, "entry", fallback)
+    if (entry == "") { return error("empty manifest entry") }
+    string file = paths.join(dir, entry)
+    string source = try fs.read_text(file)
+    string body = try modules.body(file, source, aliases, true)
+    string id = symbols.id("package_", list.len(done))
+    if (!root) { list.push(units, "namespace impl_" + id + " {") }
+    list.push(units, list.join(bindings, "\n"))
+    list.push(units, body)
+    if (!root) {
+        string exports = try interface.exposed(source, "impl_" + id)
+        list.push(units, "} namespace " + id + " {" + exports + "}")
+    }
+    list.push(done, identity)
+    string removed = try list.pop(active)
+    return ok(id)
+}
+
+public result<string> translate(string path) {
+    strings units = list.new()
+    list.push(units, "#include \"ion_bootstrap.hpp\"")
+    if (manifest.is_manifest(path)) {
+        string id = try package(path, true, list.new(), list.new(), list.new(), units)
+    } else {
+        list.push(units, try modules.body(path, try fs.read_text(path), list.new(), false))
+    }
+    return ok(list.join(units, "\n"))
+}

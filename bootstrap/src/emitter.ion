@@ -62,7 +62,7 @@ public result<string> translate(string source) {
             continue
         }
         i = end
-        if (word == "import" || word == "export") { importing = true; continue }
+        if (word == "import" || word == "export" || word == "use") { importing = true; continue }
         if (importing) {
             if (word == ";") { importing = false }
             continue

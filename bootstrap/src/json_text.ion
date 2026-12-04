@@ -1,0 +1,63 @@
+import std.list
+import std.str
+
+i32 hex_value(i32 c) {
+    if (c >= 48 && c <= 57) { return c - 48 }
+    if (c >= 65 && c <= 70) { return c - 55 }
+    if (c >= 97 && c <= 102) { return c - 87 }
+    return -1
+}
+
+result<i32> hex4(string s, u64 offset) {
+    mut i32 value = 0
+    mut u64 i = 0
+    while (i < 4) {
+        i32 v = hex_value(str.byte_at(s, offset + i))
+        if (v < 0) { return error("invalid Unicode escape") }
+        value = value * 16 + v
+        i++
+    }
+    return ok(value)
+}
+
+public result<string> decode(string token) {
+    strings out = list.new()
+    u64 length = str.byte_len(token)
+    if (length < 2 || str.byte_at(token, 0) != 34 || str.byte_at(token, length - 1) != 34) { return error("expected JSON string") }
+    mut u64 plain = 1
+    mut u64 i = 1
+    while (i + 1 < str.byte_len(token)) {
+        i32 c = str.byte_at(token, i)
+        i++
+        if (c < 32) { return error("control character in string literal") }
+        if (c == 34) { return error("unexpected quote inside JSON string") }
+        if (c != 92) { continue }
+        list.push(out, try str.slice(token, plain, i - 1))
+        if (i + 1 >= length) { return error("unterminated string escape") }
+        i32 esc = str.byte_at(token, i)
+        i++
+        if (esc == 34 || esc == 47 || esc == 92) { list.push(out, try str.from_scalar(esc)) }
+        else if (esc == 98) { list.push(out, try str.from_scalar(8)) }
+        else if (esc == 102) { list.push(out, try str.from_scalar(12)) }
+        else if (esc == 110) { list.push(out, try str.from_scalar(10)) }
+        else if (esc == 114) { list.push(out, try str.from_scalar(13)) }
+        else if (esc == 116) { list.push(out, try str.from_scalar(9)) }
+        else if (esc == 117) {
+            mut i32 cp = try hex4(token, i)
+            i = i + 4
+            if (cp >= 55296 && cp <= 56319) {
+                if (str.byte_at(token, i) != 92 || str.byte_at(token, i + 1) != 117) { return error("expected low surrogate") }
+                i32 low = try hex4(token, i + 2)
+                if (low < 56320 || low > 57343) { return error("expected low surrogate") }
+                cp = 65536 + (cp - 55296) * 1024 + low - 56320
+                i = i + 6
+            }
+            if (cp >= 56320 && cp <= 57343) { return error("unexpected low surrogate") }
+            list.push(out, try str.from_scalar(cp))
+        }
+        else { return error("invalid string escape") }
+        plain = i
+    }
+    list.push(out, try str.slice(token, plain, length - 1))
+    return ok(list.join(out, ""))
+}

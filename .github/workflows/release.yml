@@ -43,6 +43,8 @@ jobs:
           printf 'import std.io\ni32 main() { io.println("ready"); return 0 }\n' > src/main.ion
           "$compiler" run > output.txt
           tr -d '\r' < output.txt | grep -Fx ready
+      - name: Test native project dependency resolution
+        run: python -m unittest -q test_bootstrap_projects
       - name: Build verified self-hosted compiler and native SDK
         env:
           ASSET: ${{ matrix.asset }}

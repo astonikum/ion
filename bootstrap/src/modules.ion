@@ -1,87 +1,72 @@
-import interface
-import lexer
-import branches
+import directives
 import emitter
-import std.str
+import interface
+import module_declarations
+import paths
 import std.fs
 import std.list
+import symbols
 
-result<string> directory(string path) {
-    mut u64 i = str.byte_len(path)
-    while (i > 0) {
-        i--
-        i32 c = str.byte_at(path, i)
-        if (c == 47 || c == 92) { return str.slice(path, 0, i + 1) }
+result<strings> bindings(strings declarations, string dir, string root, strings public_names,
+                         bool strict, strings external, strings active, strings done, strings units) {
+    strings names = list.new()
+    mut u64 i = 0
+    while (i < list.len(declarations)) {
+        string kind = try list.get(declarations, i)
+        string spec = try list.get(declarations, i + 1)
+        strings parts = list.new()
+        u64 end = try directives.parse(spec, 0, parts)
+        string name = try list.get(parts, 0)
+        if (kind == "export" || (kind == "import" && name != "std" && !try symbols.contains(external, name))) {
+            mut string base = dir
+            if (kind == "import") {
+                if (strict && !try symbols.contains(public_names, name)) { return error("unknown or private import: " + name) }
+                base = root
+            }
+            string stem = base + name
+            string id = try load(stem, root, public_names, strict, external, active, done, units)
+            list.push(names, "namespace ion_" + name + " = " + id + ";")
+        }
+        if (kind != "export") { list.push(names, try directives.binding(kind, parts)) }
+        i = i + 3
     }
-    return ok("")
+    return ok(names)
 }
 
-result<bool> contains(strings names, string name) {
+result<string> load(string stem, string root, strings public_names, bool strict, strings external,
+                    strings active, strings done, strings units) {
+    string path = stem + ".ion"
+    string identity = try fs.canonical(path)
+    if (try symbols.contains(active, identity)) { return error("cyclic module: " + path) }
     mut u64 i = 0
-    while (i < list.len(names)) {
-        string entry = try list.get(names, i)
-        if (entry == name) { return ok(true) }
+    while (i < list.len(done)) {
+        if (try list.get(done, i) == identity) { return ok(symbols.id("module_api_", i)) }
         i++
     }
-    return ok(false)
+    list.push(active, identity)
+    string source = try fs.read_text(path)
+    strings decls = try module_declarations.read(source)
+    strings aliases = try bindings(decls, stem + "/", root, public_names, strict, external, active, done, units)
+    string impl = symbols.id("module_impl_", list.len(done))
+    string api = symbols.id("module_api_", list.len(done))
+    list.push(units, "namespace " + impl + " {")
+    list.push(units, list.join(aliases, "\n"))
+    list.push(units, try emitter.translate(source))
+    list.push(units, "}")
+    string exports = try interface.exposed(source, impl)
+    list.push(units, "namespace " + api + " {" + exports + "}")
+    list.push(done, identity)
+    string removed = try list.pop(active)
+    return ok(api)
 }
 
-result<string> visit(string source, string dir, strings active, strings done, strings bindings) {
-    strings output = list.new()
-    mut u64 i = 0
-    while (i < str.byte_len(source)) {
-        u64 end = lexer.end_of_token(source, i)
-        mut string word = try str.slice(source, i, end)
-        i = end
-        if (lexer.trivia(word) || word == ";") { continue }
-        if (word == "public") {
-            u64 at = try branches.next_word(source, i)
-            if (at == str.byte_len(source)) { return error("expected public declaration") }
-            u64 last = lexer.end_of_token(source, at)
-            word = try str.slice(source, at, last)
-            i = last
-        }
-        if (word != "import" && word != "export") { break }
-        while (str.byte_at(source, i) == 32 || str.byte_at(source, i) == 9) { i++ }
-        if (!lexer.letter(str.byte_at(source, i))) { return error("expected module name") }
-        u64 last = lexer.end_of_token(source, i)
-        string name = try str.slice(source, i, last)
-        i = last
-        if (name == "std" && str.byte_at(source, i) == 46) {
-            u64 module_end = lexer.end_of_token(source, i + 1)
-            string target = try str.slice(source, i + 1, module_end)
-            i = try interface.alias(source, module_end, target, bindings)
-            continue
-        }
-        if (word == "import") { i = try interface.alias(source, i, name, bindings) }
-        bool cycle = try contains(active, name)
-        if (cycle) { return error("cyclic import: " + name) }
-        bool loaded = try contains(done, name)
-        if (!loaded) {
-            list.push(active, name)
-            string child = try fs.read_text(dir + name + ".ion")
-            strings local_bindings = list.new()
-            string deps = try visit(child, dir, active, done, local_bindings)
-            list.push(output, deps)
-            string impl = "module_impl_" + name
-            list.push(output, "namespace " + impl + " {")
-            list.push(output, list.join(local_bindings, "\n"))
-            string unit = try emitter.translate(child)
-            list.push(output, unit)
-            list.push(output, "}")
-            string exports = try interface.exposed(child, impl)
-            list.push(output, "namespace ion_" + name + " {" + exports + "}")
-            list.push(done, name)
-            string removed = try list.pop(active)
-        }
-    }
-    return ok(list.join(output, "\n"))
-}
-
-public result<string> translate(string path, string source) {
-    string dir = try directory(path)
-    strings bindings = list.new()
-    string deps = try visit(source, dir, list.new(), list.new(), bindings)
-    string unit = try emitter.translate(source)
-    return ok("#include \"ion_bootstrap.hpp\"\n" + deps + "\n" + list.join(bindings, "\n") + "\n" + unit)
+public result<string> body(string path, string source, strings external, bool strict) {
+    string root = try paths.directory(path)
+    strings decls = try module_declarations.read(source)
+    strings names = try module_declarations.public_children(decls)
+    strings units = list.new()
+    strings aliases = try bindings(decls, root, root, names, strict, external, list.new(), list.new(), units)
+    list.push(units, list.join(aliases, "\n"))
+    list.push(units, try emitter.translate(source))
+    return ok(list.join(units, "\n"))
 }

@@ -1,0 +1,51 @@
+import branches
+import lexer
+import std.list
+import std.str
+
+// Parts contains the qualified name followed by its local binding.
+public result<u64> parse(string s, u64 offset, strings parts) {
+    mut u64 i = try branches.next_word(s, offset)
+    mut string last = ""
+    while (true) {
+        if (!lexer.letter(str.byte_at(s, i))) { return error("expected module identifier") }
+        u64 end = lexer.end_of_token(s, i)
+        last = try str.slice(s, i, end)
+        list.push(parts, last)
+        i = end
+        u64 next = try branches.next_word(s, i)
+        if (str.byte_at(s, next) != 46) { break }
+        i = try branches.next_word(s, next + 1)
+    }
+    u64 at = try branches.next_word(s, i)
+    if (at < str.byte_len(s)) {
+        u64 end = lexer.end_of_token(s, at)
+        string word = try str.slice(s, at, end)
+        if (word == "as") {
+            u64 name = try branches.next_word(s, end)
+            if (!lexer.letter(str.byte_at(s, name))) { return error("expected alias name") }
+            u64 tail = lexer.end_of_token(s, name)
+            last = try str.slice(s, name, tail)
+            i = tail
+        }
+    }
+    list.push(parts, last)
+    return ok(i)
+}
+
+public result<string> binding(string kind, strings parts) {
+    string first = try list.get(parts, 0)
+    u64 count = list.len(parts) - 1
+    string alias = try list.get(parts, count)
+    mut u64 i = 0
+    if (first == "std" && count > 1) { i = 1 }
+    strings names = list.new()
+    while (i < count) {
+        list.push(names, "ion_" + try list.get(parts, i))
+        i++
+    }
+    string target = list.join(names, "::")
+    if (kind == "use") { return ok("inline constexpr auto& ion_" + alias + " = " + target + ";") }
+    if (target == "ion_" + alias) { return ok("") }
+    return ok("namespace ion_" + alias + " = " + target + ";")
+}

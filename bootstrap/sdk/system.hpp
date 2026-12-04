@@ -1,5 +1,12 @@
 #pragma once
 namespace ion_fs {
+inline ion_result<ion_string> ion_canonical(const ion_string& path) {
+    NativeScope scope;
+    ReadResult r{};
+    ::ion_canonical(&r, ion_from_bytes(path.data(), path.size()));
+    if (r.code) return ion_error(unpack(r.code), unpack(r.message));
+    return unpack(r.value);
+}
 inline ion_result<ion_string> ion_temp_text(const ion_string& data) {
     NativeScope scope;
     ReadResult r{};
