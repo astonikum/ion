@@ -2,3 +2,4 @@
 /.ion/
 __pycache__/
 *.egg-info/
+/working/
