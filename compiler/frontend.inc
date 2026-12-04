@@ -55,7 +55,7 @@ struct Function {
     size_t count, body;
     Nominal *owner;
     unsigned dispatch;
-    int public, constructor, is_static, override, foreign;
+    int public, constructor, is_static, override, foreign, infer_return;
 };
 typedef struct Binding {
     struct Binding *next;

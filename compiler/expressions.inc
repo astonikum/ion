@@ -211,10 +211,20 @@ static int cast_kind(Compiler *c) {
     return kind;
 }
 
+static int starts_lambda(Compiler *c) {
+    unsigned depth = 1;
+    for (size_t i = c->pos + 1; i < c->token_count; ++i) {
+        const char *token = c->tokens[i].word;
+        if (eq(token,"(")) ++depth;
+        else if (eq(token,")") && !--depth) return eq(c->tokens[i+1].word,"->");
+    }
+    return 0;
+}
+
 static Operand atom(Compiler *c) {
     if (++c->expression_depth > 256) syntax(c,"expression nesting exceeds 256 levels");
     Operand r;
-    if (take(c,"fn")) r = lambda_value(c);
+    if (at(c,"(") && starts_lambda(c)) r = lambda_value(c);
     else if (take(c,"async")) r = async_value(c);
     else if (take(c,"await")) {
         Operand task = atom(c);

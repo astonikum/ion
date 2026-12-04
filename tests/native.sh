@@ -212,15 +212,15 @@ ION
 printf 'import overload_lib as lib; int main() { return lib.pick(true) }\n' > "$work/bad.ion"
 reject 'no matching overload for lib.pick' compile "$work/bad.ion"
 cat > "$work/lambdas.ion" <<'ION'
-import overload_lib {Base, pick()}
-import std.io {println()}
+import overload_lib {Base, pick}
+import std.io {println}
 
 fn<int, int> make_counter(Base base) {
     mut int total = base.read()
     string retained = "ion" + "!"
-    return fn(int amount) -> int {
+    return (int amount) -> {
         total += amount
-        auto read = fn() -> int { return int(retained.byte_len()) + total + base.read() }
+        auto read = () -> { return int(retained.byte_len()) + total + base.read() }
         return read()
     }
 }
@@ -231,7 +231,7 @@ int main() {
     if (counter(1) != 9 || counter(3) != 12) { return 1 }
     auto independent = make_counter(base)
     if (independent(1) != 9 || pick(7) != 7) { return 2 }
-    auto say = fn() { println("lambda") }
+    auto say = () -> { println("lambda") }
     say()
     return 0
 }
@@ -240,12 +240,16 @@ ION
 "$work/lambdas$suffix" > "$work/lambdas.actual"
 printf 'lambda\n' > "$work/lambdas.expected"
 cmp "$work/lambdas.expected" "$work/lambdas.actual"
-printf 'import overload_lib {missing()}\nint main() { return 0 }\n' > "$work/bad.ion"
-reject 'unknown or private imported function: overload_lib.missing' compile "$work/bad.ion"
-printf 'import overload_lib {pick()}\nint main() { return pick(true) }\n' > "$work/bad.ion"
+printf 'import overload_lib {missing}\nint main() { return 0 }\n' > "$work/bad.ion"
+reject 'unknown or private imported name: overload_lib.missing' compile "$work/bad.ion"
+printf 'import overload_lib {pick}\nint main() { return pick(true) }\n' > "$work/bad.ion"
 reject 'no matching overload for pick' compile "$work/bad.ion"
-printf 'int main() { auto callback = fn(int n) -> int { return n }; return callback() }\n' > "$work/bad.ion"
+printf 'int main() { auto callback = (int n) -> { return n }; return callback() }\n' > "$work/bad.ion"
 reject 'wrong number of lambda arguments' compile "$work/bad.ion"
+printf 'int main() { auto callback = (bool first) -> { if (first) { return }; return 1 }; return 0 }\n' > "$work/bad.ion"
+reject 'lambda cannot mix void and value returns' compile "$work/bad.ion"
+printf 'int main() { auto callback = (bool first) -> { if (first) { return 1 } }; return 0 }\n' > "$work/bad.ion"
+reject 'lambda may exit without returning a value' compile "$work/bad.ion"
 printf 'int f(int x) { return x } long f(i32 x) { return 0 }\n' > "$work/bad.ion"
 reject 'duplicate signature for f' compile "$work/bad.ion"
 printf 'int f(i8 x) { return 1 } int f(i16 x) { return 2 } int main() { return f(1) }\n' > "$work/bad.ion"

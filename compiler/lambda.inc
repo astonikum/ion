@@ -10,7 +10,9 @@ static Operand lambda_value(Compiler *c) {
         if (eq(p.name,"this") || eq(p.name,"super")) syntax(c,"reserved parameter name");
         parameters[i] = p.type;
     }
-    worker.type = take(c,"->") ? parse_type(c,0,1) : &types[TY_VOID];
+    need(c,"->");
+    worker.infer_return = at(c,"{");
+    if (!worker.infer_return) worker.type = parse_type(c,0,1);
     worker.body = c->pos;
 
     Local *outer_locals = c->locals, *outer_allocated = c->allocated;

@@ -378,6 +378,7 @@ static void return_value(Compiler *c, Operand v) {
 }
 
 static Operand try_value(Compiler *c, Operand v) {
+    if (!c->fn->type) syntax(c,"try in a lambda requires an explicit result return type");
     if (v.type->kind != TY_RESULT || c->fn->type->kind != TY_RESULT)
         syntax(c,"try requires a result value and a result-returning function");
     const char *code = extract(c,v,0);

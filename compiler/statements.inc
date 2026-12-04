@@ -373,6 +373,31 @@ static void switch_statement(Compiler *c) {
     if (exhaustive && every_arm_exits && !control.broke) halt_block(c);
 }
 
+static void return_statement(Compiler *c) {
+    Type *type = c->fn->type;
+    int constructor = (at(c,"ok") || at(c,"error")) && eq(c->tokens[c->pos+1].word,"(");
+    if (type && type->kind == TY_RESULT) {
+        if (!constructor) syntax(c,"result<T> requires return ok(...) or return error(...)");
+        return_value(c,construct_result(c));
+        return;
+    }
+    if (constructor) syntax(c,"ok(...) and error(...) are only allowed in a result<T> return");
+    int bare = at(c,";") || at(c,"}") || at(c,"") ||
+        c->tokens[c->pos].line > c->tokens[c->pos - 1].line;
+    if (!type || c->fn->infer_return) {
+        Operand value = bare ? immediate(&types[TY_VOID],"") : expression(c,1);
+        if (!type) {
+            if (value.type->kind == TY_RESULT || value.type->kind == TY_ERROR_VALUE)
+                syntax(c,"lambda requires an explicit result return type");
+            c->fn->type = type = value.type;
+        }
+        if ((type->kind == TY_VOID) != (value.type->kind == TY_VOID))
+            syntax(c,"lambda cannot mix void and value returns");
+        return_value(c,value);
+    } else if (type->kind == TY_VOID) return_value(c,immediate(type,""));
+    else return_value(c,expression(c,1));
+}
+
 static void statement(Compiler *c) {
     if (++c->statement_depth > 256) syntax(c,"statement nesting exceeds 256 levels");
     emit(c,"call void @ion_reset(ptr %mark)");
@@ -382,14 +407,7 @@ static void statement(Compiler *c) {
     else if (take(c,"foreach")) foreach_statement(c);
     else if (take(c,"switch")) switch_statement(c);
     else if (take(c,"return")) {
-        int constructor = at(c,"ok") || at(c,"error");
-        if (c->fn->type->kind == TY_RESULT) {
-            if (!constructor) syntax(c,"result<T> requires return ok(...) or return error(...)");
-            return_value(c,construct_result(c));
-        } else if (constructor && eq(c->tokens[c->pos+1].word,"("))
-            syntax(c,"ok(...) and error(...) are only allowed in a result<T> return");
-        else if (c->fn->type->kind == TY_VOID) return_value(c,immediate(&types[TY_VOID],""));
-        else return_value(c,expression(c,1));
+        return_statement(c);
         finish(c);
     } else if (at(c,"break") || at(c,"continue")) {
         int continuing = take(c,"continue");
@@ -414,29 +432,28 @@ static void statement(Compiler *c) {
 }
 
 static void emit_callable(Compiler *c, Function *f, CaptureScope *closure) {
-    Ir function = {0};
-    const char *result = llvm_type(c,f->type);
-    append_ir(c,&function,format(c,"define internal %s @%s(",result,f->symbol));
+    Ir parameters = {0};
     int receiver = f->owner && !f->is_static && !closure;
-    if (closure) append_ir(c,&function,"ptr %captures");
+    if (closure) append_ir(c,&parameters,"ptr %captures");
     if (receiver) {
-        append_ir(c,&function,"ptr %self");
+        append_ir(c,&parameters,"ptr %self");
         Local *v = declare_local(c,"this",&f->owner->type,0);
         store(c,immediate(v->type,"%self"),v->slot,1);
         initialized(c,v,1);
     }
     for (size_t i = 0; i < f->count; ++i) {
         Parameter p = f->params[i];
-        append_ir(c,&function,format(c,"%s%s %%arg%zu",i || receiver || closure ? ", " : "",llvm_type(c,p.type),i));
+        append_ir(c,&parameters,format(c,"%s%s %%arg%zu",i || receiver || closure ? ", " : "",llvm_type(c,p.type),i));
         Local *v = declare_local(c,p.name,p.type,p.mutable);
         store(c,immediate(p.type,format(c,"%%arg%zu",i)),v->slot,1);
         initialized(c,v,1);
     }
-    if (f->type->kind != TY_VOID) append_ir(c,&c->slots,format(c,
-        "  %%return = alloca %s\n  store %s zeroinitializer, ptr %%return\n",result,result));
-    append_ir(c,&function,") {\nentry:\n  %mark = call ptr @ion_mark()\n");
     if (f->body) block(c);
     else init_base(c,f->owner,0);
+    if (!f->type) f->type = &types[TY_VOID];
+    const char *result = llvm_type(c,f->type);
+    if (f->type->kind != TY_VOID) append_ir(c,&c->slots,format(c,
+        "  %%return = alloca %s\n  store %s zeroinitializer, ptr %%return\n",result,result));
     if (!c->terminated && f->type->kind != TY_VOID)
         syntax(c,format(c,"%s may exit without returning a value",f->name));
     label(c,"exit");
@@ -449,6 +466,9 @@ static void emit_callable(Compiler *c, Function *f, CaptureScope *closure) {
         Operand v = load(c,f->type,"%return");
         emit(c,format(c,"ret %s %s",result,v.ir));
     }
+    Ir function = {0};
+    append_ir(c,&function,format(c,"define internal %s @%s(%s) {\nentry:\n  %%mark = call ptr @ion_mark()\n",
+        result,f->symbol,contents(&parameters)));
     append_ir(c,&function,contents(&c->slots));
     if (closure) append_ir(c,&function,contents(&closure->setup));
     append_ir(c,&function,contents(&c->body));

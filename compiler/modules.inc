@@ -1,4 +1,4 @@
-enum { BIND_IMPORT, BIND_EXPORT, BIND_USE, BIND_SELECT_TYPE, BIND_SELECT_FUNCTION };
+enum { BIND_IMPORT, BIND_EXPORT, BIND_USE, BIND_SELECT };
 
 typedef struct {
     Token *tokens;
@@ -193,10 +193,8 @@ static Binding **read_binding(Compiler *c, Module *m, Binding **last, int public
     if (kind == BIND_IMPORT && take(c,"{")) {
         do {
             const char *name = identifier(c);
-            int selection = take(c,"(") ? BIND_SELECT_FUNCTION : BIND_SELECT_TYPE;
-            if (selection == BIND_SELECT_FUNCTION) need(c,")");
             last = add_binding(c,m,last,(Binding){.name = name, .path = path, .position = position,
-                .kind = selection, .public = public});
+                .kind = BIND_SELECT, .public = public});
         } while (take(c,",") && !at(c,"}"));
         need(c,"}");
     } else {
@@ -361,15 +359,12 @@ static void bind_modules(Compiler *c) {
         Cursor save = cursor(c);
         seek(c, (Cursor){m->tokens, 0, m->count, (const char *)m->path->bytes});
         for (Binding *b = m->bindings; b; b = b->next) {
-            if (b->kind != BIND_IMPORT && b->kind != BIND_SELECT_TYPE && b->kind != BIND_SELECT_FUNCTION)
+            if (b->kind != BIND_IMPORT && b->kind != BIND_SELECT)
                 continue;
             c->pos = b->position;
             const char *tail;
             const char *id = head(c, b->path, &tail);
-            if (eq(id,"std")) {
-                if (b->kind == BIND_SELECT_TYPE) syntax(c,"std selective imports require function names with ()");
-                continue;
-            }
+            if (eq(id,"std")) continue;
             Package *p = m->package;
             Module *found = NULL;
             for (Dependency *d = p->dependencies; d; d = d->next)
@@ -402,11 +397,12 @@ static Nominal *resolve_type(Compiler *c, Module *m, const char *name, int exter
         if (t && (!external || t->public)) return t;
         Binding *b = binding(m,id,BIND_USE);
         if (b && (!external || b->public)) return resolve_type(c,m,b->path,0,depth+1);
-        b = binding(m,id,BIND_SELECT_TYPE);
-        if (b && (!external || b->public)) return resolve_type(c,b->module,b->name,1,depth+1);
+        b = binding(m,id,BIND_SELECT);
+        if (b && b->module && (!external || b->public)) return resolve_type(c,b->module,b->name,1,depth+1);
     } else {
         Binding *b = binding(m,id,-1);
-        if (b && b->module && (!external || (b->kind == BIND_EXPORT && b->public)))
+        if (b && b->module && b->kind != BIND_SELECT &&
+            (!external || (b->kind == BIND_EXPORT && b->public)))
             return resolve_type(c,b->module,tail,1,depth+1);
     }
     return NULL;
@@ -423,7 +419,7 @@ static Resolved find_function(Compiler *c, Module *m, const char *name, int exte
                 return (Resolved){.functions = m->functions, .name = id, .external = external};
         Binding *b = binding(m, id, BIND_USE);
         if (b && (!external || b->public)) return find_function(c,m,b->path,0,depth+1);
-        b = binding(m,id,BIND_SELECT_FUNCTION);
+        b = binding(m,id,BIND_SELECT);
         if (b && (!external || b->public)) {
             if (b->module) return find_function(c,b->module,b->name,1,depth+1);
             return (Resolved){.standard = format(c,"%s.%s",b->path,b->name)};
@@ -432,7 +428,8 @@ static Resolved find_function(Compiler *c, Module *m, const char *name, int exte
         Binding *b = binding(m, id, -1);
         if (b && b->kind == BIND_IMPORT && !b->module && !external)
             return (Resolved){.standard = format(c, "%s.%s", b->path, tail)};
-        if (b && b->module && (!external || (b->kind == BIND_EXPORT && b->public)))
+        if (b && b->module && b->kind != BIND_SELECT &&
+            (!external || (b->kind == BIND_EXPORT && b->public)))
             return find_function(c,b->module,tail,1,depth+1);
     }
     return (Resolved){.name = name};
@@ -447,16 +444,11 @@ static Resolved resolve(Compiler *c, Module *m, const char *name, int external, 
 
 static void validate_selective_imports(Compiler *c, Module *m) {
     for (Binding *b = m->bindings; b; b = b->next) {
-        if (b->kind == BIND_SELECT_TYPE && !resolve_type(c,b->module,b->name,1,0)) {
+        if (b->kind != BIND_SELECT || !b->module || resolve_type(c,b->module,b->name,1,0)) continue;
+        Resolved r = find_function(c,b->module,b->name,1,0);
+        if (!r.functions && !r.standard) {
             c->pos = b->position;
-            syntax(c,format(c,"unknown or private imported type: %s.%s",b->path,b->name));
-        }
-        if (b->kind == BIND_SELECT_FUNCTION && b->module) {
-            Resolved r = find_function(c,b->module,b->name,1,0);
-            if (!r.functions && !r.standard) {
-                c->pos = b->position;
-                syntax(c,format(c,"unknown or private imported function: %s.%s",b->path,b->name));
-            }
+            syntax(c,format(c,"unknown or private imported name: %s.%s",b->path,b->name));
         }
     }
 }
