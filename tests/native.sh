@@ -332,6 +332,31 @@ reject 'expected JSON string' compile "$manifest"
 
 "$compiler" --help | grep -Fx 'Usage: ion [task] --args'
 mkdir "$work/created"
+(
+    cd "$work/created"
+    git init -q template
+    echo '{"init":"setup.ion"}' > template/ion.json
+    cat > template/setup.ion <<'ION'
+import std.fs
+import std.process
+int main() {
+    switch (fs.write_text("answers", process.args().join("|"))) {
+        case ok(): return 0
+        case error(err): return 1
+    }
+}
+ION
+    git -C template add ion.json setup.ion
+    git -C template -c user.email=test@example.org -c user.name=test commit -qm template
+    export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=https://github.com/example/sample.git
+    export GIT_CONFIG_KEY_0="url.file://$PWD/template.insteadOf"
+    "$compiler" init example/sample demo --yes -- --target 'board A'
+    grep -F '|--target|board A' demo/answers
+    test -z "$(git -C demo remote)"
+    if "$compiler" init example/sample demo --yes 2>/dev/null; then exit 1; fi
+    printf 'n\n' | "$compiler" init example/sample declined
+    test -f declined/ion.json && test ! -e declined/answers
+)
 "$compiler" init sample "$work/created" > "$work/init.out"
 created="$work/created/sample"
 grep -F '"name": "sample"' "$created/ion.json"

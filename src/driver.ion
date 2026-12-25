@@ -13,6 +13,7 @@ import json_text
 void help() {
     io.println("Usage: ion [task] --args")
     io.println("  init [NAME [DIRECTORY]]             Create a project")
+    io.println("  init OWNER/REPO [NAME] [--yes] [-- ARGS ...]")
     io.println("  build [SOURCE [OUTPUT [SDK [CC ...]]]]")
     io.println("    --profile debug|release    --target TRIPLE")
     io.println("  run [SOURCE [OUTPUT [SDK [CC ...]]]] [-- PROGRAM_ARGS ...]")
@@ -26,12 +27,12 @@ void help() {
     io.println("  TASK [-- PROGRAM_ARGS ...]          Run a task from ion.json")
 }
 
-result<i32> run_builder(string source, strings args) {
+result<i32> run_script(string kind, string source, strings args, u64 first) {
     if (!source.ends_with(".ion") || source.contains("\u0000")) {
-        return error("builder must be a path to an .ion file")
+        return error(kind + " must be a path to an .ion file")
     }
     try fs.mkdir_all("build")
-    mut string output = "build/ion-builder"
+    mut string output = "build/ion-" + kind
     if (process.windows()) { output = output + ".exe" }
     strings build = strings()
     build.push(try args.get(0))
@@ -42,7 +43,7 @@ result<i32> run_builder(string source, strings args) {
     if (status != 0) { return ok(status) }
     strings cmd = strings()
     cmd.push(try fs.canonical(output))
-    mut u64 i = 2
+    mut u64 i = first
     while (i < args.len()) { cmd.push(try args.get(i)); i++ }
     return ok(try process.run(cmd))
 }
@@ -55,7 +56,12 @@ public result<i32> run_cli() {
     if (mode == "build" && try fs.exists("ion.json")) {
         strings fields = try json.object(try fs.read_text("ion.json"))
         string builder = try json.field(fields, "builder")
-        if (builder != "") { return ok(try run_builder(try json_text.decode(builder), raw)) }
+        if (builder != "") { return ok(try run_script("builder", try json_text.decode(builder), raw, 2)) }
+    }
+    if (mode == "init" && raw.len() > 2 && (try raw.get(2)).contains("/")) {
+        strings script = try init_project.github(raw)
+        if (script.len() == 0) { return ok(0) }
+        return ok(try run_script("init", try script.get(0), script, 1))
     }
     if (raw.len() == 3) {
         string option = try raw.get(2)
