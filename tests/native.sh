@@ -4,14 +4,28 @@ set -euo pipefail
 (
     mkdir "$2/builder"
     cd "$2/builder"
-    echo '{"builder":["bash","check.sh","fixed argument"]}' > ion.json
-    echo '[[ $1 == "fixed argument" && $2 == "--port" && $3 == "a b" ]] || exit 1' > check.sh
-    echo 'exit 23' >> check.sh
+    echo '{"builder":"custom build.ion"}' > ion.json
+    cat > 'custom build.ion' <<'ION'
+import std.process
+result<int> check() {
+    strings args = process.args()
+    if (args.len() == 1) { return ok(0) }
+    if (args.len() == 3 && try args.get(1) == "--port" && try args.get(2) == "a b") { return ok(23) }
+    return ok(1)
+}
+int main() {
+    switch (check()) {
+        case ok(code): return code
+        case error(err): return 1
+    }
+}
+ION
+    "$1" build
     status=0
-    "$1" builder -- --port "a b" || status=$?
+    "$1" build --port "a b" || status=$?
     [[ $status == 23 ]]
     echo '{"builder":[]}' > ion.json
-    if "$1" builder 2>/dev/null; then exit 1; fi
+    if "$1" build 2>/dev/null; then exit 1; fi
 )
 
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
