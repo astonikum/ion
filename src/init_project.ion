@@ -1,4 +1,6 @@
 import lexer
+import git_package
+import std.env
 import json
 import json_text
 import std.fs
@@ -7,15 +9,15 @@ import std.path
 import std.process
 
 result<void> validate(string name) {
-    i32 first = name.byte_at(0)
+    int first = name.byte_at(0)
     if ((!lexer.letter(first) && !lexer.digit(first)) || name.ends_with(".")) {
         return error("invalid project name: " + name)
     }
     mut string stem = ""
     mut bool in_stem = true
-    mut u64 i = 0
+    mut ulong i = 0
     while (i < name.byte_len()) {
-        mut i32 c = name.byte_at(i)
+        mut int c = name.byte_at(i)
         if (!lexer.letter(c) && !lexer.digit(c) && c != 45 && c != 46) {
             return error("invalid project name: " + name)
         }
@@ -34,13 +36,13 @@ result<void> validate(string name) {
 
 public result<strings> github(strings args) {
     string repo = try args.get(2)
-    mut u64 split = 0
+    mut ulong split = 0
     while (repo.byte_at(split) != 47 && split < repo.byte_len()) { split++ }
     try validate(try repo.slice(0, split))
     mut string name = try repo.slice(split+1, repo.byte_len())
     try validate(name)
     mut bool yes = false
-    mut u64 i = 3
+    mut ulong i = 3
     if (i < args.len() && !(try args.get(i)).starts_with("--")) {
         name = try args.get(i)
         try validate(name)
@@ -51,29 +53,36 @@ public result<strings> github(strings args) {
         return error("usage: ion init OWNER/REPO [NAME] [--yes] [-- ARGS ...]")
     }
     string folder = path.join(try process.cwd(), name)
+    if (try fs.exists(folder)) { return error("project already exists: " + name) }
+    string pkg = try git_package.checkout(repo, "")
+    string root = path.join(pkg, "repo")
+    strings fields = try json.object(try fs.read_text(path.join(root, "ion.json")))
+    string raw = try json.field(fields, "init")
+    bool generate = try json.field(fields, "generator") == "true"
+    if (generate && raw == "") { return error("generator requires init") }
     try fs.mkdir_new(folder)
-    strings clone = strings()
-    clone.push("git"); clone.push("clone"); clone.push("--depth=1")
-    clone.push("https://github.com/" + repo + ".git"); clone.push(folder)
-    if (try process.run(clone) != 0) {
-        if ((try fs.list_dir(folder)).len() == 0) { try fs.rmdir(folder) }
-        return error("cannot download " + repo)
+    if (!generate) {
+        strings clone = strings()
+        clone.push("git"); clone.push("clone"); clone.push("--no-hardlinks")
+        clone.push(root); clone.push(folder)
+        if (try process.run(clone) != 0) { return error("cannot copy template") }
     }
     try process.chdir(folder)
-    strings detach = strings()
-    detach.push("git"); detach.push("remote"); detach.push("remove"); detach.push("origin")
-    if (try process.run(detach) != 0) { return error("could not detach template remote") }
+    if (!generate) {
+        strings detach = strings()
+        detach.push("git"); detach.push("remote"); detach.push("remove"); detach.push("origin")
+        if (try process.run(detach) != 0) { return error("could not detach template remote") }
+    }
+    try env.set("ION_PROJECT_NAME", name)
     io.println(folder)
     strings script = strings()
-    strings fields = try json.object(try fs.read_text("ion.json"))
-    string raw = try json.field(fields, "init")
     if (raw == "") { return ok(script) }
     string source = try json_text.decode(raw)
     if (!source.ends_with(".ion") || source.starts_with("/") || source.contains("..") ||
         source.contains("\\") || source.contains(":") || source.contains("\u0000")) {
         return error("invalid template init path")
     }
-    if (try fs.canonical(source) != path.join(try fs.canonical("."), source)) {
+    if (try fs.canonical(path.join(root,source)) != path.join(root, source)) {
         return error("init must be a regular project path")
     }
     if (!yes) {
@@ -81,14 +90,15 @@ public result<strings> github(strings args) {
         string reply = try io.read_line()
         if (reply != "y" && reply != "Y" && reply != "yes") { return ok(script) }
     }
-    script.push(source)
+    script.push(path.join(root, source))
+    script.push(pkg)
     i++
     while (i < args.len()) { script.push(try args.get(i)); i++ }
     return ok(script)
 }
 
-public result<i32> run(strings args) {
-    u64 length = args.len()
+public result<int> run(strings args) {
+    ulong length = args.len()
     if (length > 4) { return error("usage: ion init [NAME [DIRECTORY]]") }
     mut string name = ""
     if (length > 2) { name = try args.get(2) }

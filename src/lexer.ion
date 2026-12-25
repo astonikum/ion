@@ -1,19 +1,19 @@
 
-public bool digit(i32 c) { return c >= 48 && c <= 57 }
-public bool letter(i32 c) {
+public bool digit(int c) { return c >= 48 && c <= 57 }
+public bool letter(int c) {
     return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95
 }
 
-mut u64 digits(string s, u64 first) {
-    mut u64 i = first
+mut ulong digits(string s, ulong first) {
+    mut ulong i = first
     while (digit(s.byte_at(i))) { i++ }
     return i
 }
 
-public u64 end_of_token(string s, u64 start) {
-    i32 c = s.byte_at(start)
-    mut u64 i = start + 1
-    i32 next = s.byte_at(i)
+public ulong end_of_token(string s, ulong start) {
+    int c = s.byte_at(start)
+    mut ulong i = start + 1
+    int next = s.byte_at(i)
     if (letter(c)) {
         while (letter(s.byte_at(i)) || digit(s.byte_at(i))) { i++ }
         return i
@@ -23,13 +23,13 @@ public u64 end_of_token(string s, u64 start) {
         if (s.byte_at(i) == 46 && digit(s.byte_at(i + 1))) {
             i = digits(s, i + 1)
         }
-        i32 exp = s.byte_at(i)
+        int exp = s.byte_at(i)
         if (exp == 101 || exp == 69) {
-            mut u64 j = i + 1
+            mut ulong j = i + 1
             if (s.byte_at(j) == 43 || s.byte_at(j) == 45) { j++ }
             if (digit(s.byte_at(j))) { i = digits(s, j) }
         }
-        i32 suffix = s.byte_at(i)
+        int suffix = s.byte_at(i)
         if ((suffix == 105 || suffix == 117 || suffix == 102) && digit(s.byte_at(i + 1))) {
             i = digits(s, i + 1)
         }
@@ -66,7 +66,7 @@ public u64 end_of_token(string s, u64 start) {
 }
 
 public bool trivia(string word) {
-    i32 c = word.byte_at(0)
+    int c = word.byte_at(0)
     if (c == 47 && (word.byte_at(1) == 47 || word.byte_at(1) == 42)) { return true }
     return (c >= 9 && c <= 13) || (c >= 28 && c <= 32) ||
         word == "" || word == "\u00a0" || word == "\u1680" ||

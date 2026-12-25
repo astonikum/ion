@@ -335,7 +335,8 @@ mkdir "$work/created"
 (
     cd "$work/created"
     git init -q template
-    echo '{"init":"setup.ion"}' > template/ion.json
+    export ION_CACHE_DIR="$work/template-cache"
+    echo '{"init":"setup.ion","builder":"setup.ion"}' > template/ion.json
     cat > template/setup.ion <<'ION'
 import std.fs
 import std.process
@@ -356,6 +357,15 @@ ION
     if "$compiler" init example/sample demo --yes 2>/dev/null; then exit 1; fi
     printf 'n\n' | "$compiler" init example/sample declined
     test -f declined/ion.json && test ! -e declined/answers
+    rev=$(git -C template rev-parse HEAD)
+    mkdir consumer
+    printf '{"builder":{"git":"example/sample","rev":"%s"}}' "$rev" > consumer/ion.json
+    mv template offline
+    cd consumer
+    "$compiler" build --one
+    "$compiler" build --two
+    grep -F '|--two' answers
+    test ! -e build/ion-builder
 )
 "$compiler" init sample "$work/created" > "$work/init.out"
 created="$work/created/sample"

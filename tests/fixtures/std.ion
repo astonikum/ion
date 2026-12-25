@@ -96,7 +96,7 @@ result<int> numeric_types() {
     foreach (ubyte octet in octets) {
         if (octet != 255u8 || (int)octet != 255) { return error("foreach numeric type") }
     }
-    if ((int)small + 1 != -127 || (i32)(small) != -128 ||
+    if ((int)small + 1 != -127 || (int)(small) != -128 ||
         (byte)count != -1i8 || (int)-fraction != -1 ||
         (byte)-128.5 != -128i8 || (ulong)-0.5 != 0u64 ||
         (long)(double)big != big || (double)small != -128.0) {

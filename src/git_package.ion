@@ -1,0 +1,72 @@
+import std.fs
+import std.process
+import std.env
+import std.path
+import lexer
+import task_cache
+
+result<string> root() {
+    switch (env.get("ION_CACHE_DIR")) {
+        case ok(dir): if (dir != "") { return ok(dir) }
+        case error(err): {}
+    }
+    mut string key = "HOME"
+    if (process.windows()) { key = "USERPROFILE" }
+    return ok(path.join(try env.get(key), ".cache/ion"))
+}
+
+result<void> git(string dir, string operation, string a, string b, string c) {
+    strings cmd = strings()
+    cmd.push("git"); cmd.push("-C"); cmd.push(dir); cmd.push(operation)
+    if (a != "") { cmd.push(a) }
+    if (b != "") { cmd.push(b) }
+    if (c != "") { cmd.push(c) }
+    if (try process.run(cmd) != 0) { return error("git " + operation + " failed") }
+    return ok()
+}
+
+public result<string> checkout(string repo, string rev) {
+    mut ulong i = 0
+    mut int slash = 0
+    while (i < repo.byte_len()) {
+        int ch = repo.byte_at(i)
+        if (ch == 47) { slash++ }
+        else if (!lexer.letter(ch) && !lexer.digit(ch) && ch != 45 && ch != 46) {
+            return error("invalid GitHub repository")
+        }
+        i++
+    }
+    if (slash != 1 || repo.starts_with("/") || repo.ends_with("/") || repo.contains("..") ||
+        repo.starts_with(".") || repo.contains("/.")) { return error("expected OWNER/REPO") }
+    if (rev != "" && rev.byte_len() != 40) { return error("expected full Git commit") }
+    i = 0
+    while (i < rev.byte_len()) {
+        int ch = rev.byte_at(i)
+        if (!lexer.digit(ch) && (ch < 97 || ch > 102)) { return error("invalid Git commit") }
+        i++
+    }
+    string parent = path.join(path.join(try root(), "git"), repo)
+    try fs.mkdir_all(parent)
+    string dir = try fs.canonical(parent)
+    mut string sha = rev
+    if (rev == "" || !try fs.is_file(path.join(dir, rev + "/repo/ion.json"))) {
+        string temp = path.join(dir, "fetch-" + string.from_int(int(process.pid())))
+        try fs.mkdir_new(temp)
+        string src = path.join(temp, "repo")
+        try fs.mkdir_new(src)
+        try git(src, "init", "-q", "", "")
+        if (rev == "") { sha = "HEAD" }
+        try git(src, "fetch", "--depth=1", "https://github.com/" + repo + ".git", sha)
+        try git(src, "checkout", "-q", "--detach", "FETCH_HEAD")
+        string head = try fs.read_text(path.join(src, ".git/HEAD"))
+        sha = try head.slice(0,40)
+        if (rev != "" && rev != sha) { return error("unexpected Git revision") }
+        if (!try fs.is_file(path.join(src, "ion.json"))) { return error("missing ion.json") }
+        if (!try fs.exists(path.join(dir, sha))) { try fs.rename(temp, path.join(dir, sha)) }
+        else { try task_cache.remove_tree(temp) }
+    }
+    string pkg = path.join(dir, sha)
+    try env.set("ION_PACKAGE_REV", sha)
+    try env.set("ION_PACKAGE_ROOT", path.join(pkg, "repo"))
+    return ok(pkg)
+}

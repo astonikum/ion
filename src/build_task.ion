@@ -5,13 +5,13 @@ import std.compiler
 import std.os
 import std.process
 
-public result<u64> limit(strings args) {
-    mut u64 end = 2
+public result<ulong> limit(strings args) {
+    mut ulong end = 2
     while (end < args.len() && try args.get(end) != "--") { end++ }
     return ok(end)
 }
 
-public result<string> output_path(strings args, u64 end, bool windows) {
+public result<string> output_path(strings args, ulong end, bool windows) {
     if (end > 3) { return ok(try args.get(3)) }
     if (windows) { return ok("build/ion-out.exe") }
     return ok("build/ion-out")
@@ -27,9 +27,9 @@ bool host_target(string target) {
     return target.contains("-windows") || target.contains("-mingw")
 }
 
-result<strings> toolchain(strings args, u64 end, string target, strings flags) {
+result<strings> toolchain(strings args, ulong end, string target, strings flags) {
     strings cmd = strings()
-    mut u64 i = 5
+    mut ulong i = 5
     while (i < end) { cmd.push(try args.get(i)); i++ }
     if (cmd.len() == 0) {
         bool apple = os.platform() == "macos" && target.contains("-apple-")
@@ -44,8 +44,8 @@ result<strings> toolchain(strings args, u64 end, string target, strings flags) {
     return ok(cmd)
 }
 
-public result<i32> execute(strings args, string mode, strings flags) {
-    u64 end = try limit(args)
+public result<int> execute(strings args, string mode, strings flags) {
+    ulong end = try limit(args)
     bool windows = try build_options.windows_target(flags, process.windows())
     if ((mode == "llvm" || mode == "bootstrap") && end < 4) {
         return error("expected source and output paths")
@@ -56,7 +56,7 @@ public result<i32> execute(strings args, string mode, strings flags) {
     if (mode == "execute") {
         strings command = strings()
         command.push(try fs.canonical(output))
-        mut u64 i = end + 1
+        mut ulong i = end + 1
         while (i < args.len()) {
             command.push(try args.get(i))
             i++
@@ -83,7 +83,7 @@ public result<i32> execute(strings args, string mode, strings flags) {
         cc.push(sdk + "/ion_std/runtime.c")
         cc.push("-o")
         cc.push(runtime)
-        i32 status = try process.run(cc)
+        int status = try process.run(cc)
         if (status != 0) { return ok(status) }
     }
     string input = try compiler.temporary(ir, true)
@@ -91,7 +91,7 @@ public result<i32> execute(strings args, string mode, strings flags) {
     cmd.push("-Wno-override-module")
     cmd.push(input)
     cmd.push(runtime)
-    mut u64 i = 0
+    mut ulong i = 0
     while (i < link.len()) { cmd.push(try link.get(i)); i++ }
     if (windows) { cmd.push("-lshell32") }
     else { cmd.push("-lm"); cmd.push("-pthread") }

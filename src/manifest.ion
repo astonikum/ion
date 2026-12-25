@@ -23,9 +23,9 @@ public result<string> dependency_path(string spec) {
 
 public bool identifier(string name) {
     if (!lexer.letter(name.byte_at(0))) { return false }
-    mut u64 i = 1
+    mut ulong i = 1
     while (i < name.byte_len()) {
-        i32 c = name.byte_at(i)
+        int c = name.byte_at(i)
         if (!lexer.letter(c) && !lexer.digit(c)) { return false }
         i++
     }
@@ -33,7 +33,7 @@ public bool identifier(string name) {
 }
 
 public bool is_manifest(string path) {
-    u64 length = path.byte_len()
+    ulong length = path.byte_len()
     if (length < 8) { return false }
     if (length > 8 && path.byte_at(length - 9) != 47 && path.byte_at(length - 9) != 92) { return false }
     switch(path.slice(length - 8, length)) {

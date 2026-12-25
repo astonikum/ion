@@ -9,6 +9,10 @@ import init_project
 import tasks
 import json
 import json_text
+import git_package
+import manifest
+import std.env
+import std.path
 
 void help() {
     io.println("Usage: ion [task] --args")
@@ -27,28 +31,31 @@ void help() {
     io.println("  TASK [-- PROGRAM_ARGS ...]          Run a task from ion.json")
 }
 
-result<i32> run_script(string kind, string source, strings args, u64 first) {
+result<int> run_script(string kind, string source, strings args, ulong first, string pkg) {
     if (!source.ends_with(".ion") || source.contains("\u0000")) {
         return error(kind + " must be a path to an .ion file")
     }
-    try fs.mkdir_all("build")
     mut string output = "build/ion-" + kind
+    if (pkg == "") { try fs.mkdir_all("build") }
+    else { output = path.join(pkg, "ion-" + kind) }
     if (process.windows()) { output = output + ".exe" }
     strings build = strings()
     build.push(try args.get(0))
     build.push("build")
     build.push(source)
     build.push(output)
-    i32 status = try build_task.execute(build, "build", strings())
-    if (status != 0) { return ok(status) }
+    if (pkg == "" || !try fs.is_file(output)) {
+        int status = try build_task.execute(build, "build", strings())
+        if (status != 0) { return ok(status) }
+    }
     strings cmd = strings()
     cmd.push(try fs.canonical(output))
-    mut u64 i = first
+    mut ulong i = first
     while (i < args.len()) { cmd.push(try args.get(i)); i++ }
     return ok(try process.run(cmd))
 }
 
-public result<i32> run_cli() {
+public result<int> run_cli() {
     strings raw = process.args()
     if (raw.len() < 2) { help(); return ok(0) }
     string mode = try raw.get(1)
@@ -56,12 +63,40 @@ public result<i32> run_cli() {
     if (mode == "build" && try fs.exists("ion.json")) {
         strings fields = try json.object(try fs.read_text("ion.json"))
         string builder = try json.field(fields, "builder")
-        if (builder != "") { return ok(try run_script("builder", try json_text.decode(builder), raw, 2)) }
+        if (builder.starts_with("{")) {
+            strings spec = try json.object(builder)
+            string rev = try manifest.text(spec, "rev", "")
+            if (rev == "") { return error("builder.rev requires a Git commit") }
+            string pkg = try git_package.checkout(try manifest.text(spec, "git", ""), rev)
+            string root = path.join(pkg, "repo")
+            strings config = try json.object(try fs.read_text(path.join(root, "ion.json")))
+            string source = try manifest.text(config, "builder", "")
+            string file = path.join(root, source)
+            if (source.contains("..") || try fs.canonical(file) != file) { return error("invalid package builder") }
+            try env.set("ION_PROJECT_ENTRY", try manifest.text(fields, "entry", "src/main.ion"))
+            try env.set("ION_PROJECT_OPTIONS", try json.field(fields, "options"))
+            strings deps = try manifest.dependencies(fields)
+            mut ulong j = 0
+            while (j < deps.len()) {
+                string alias = try deps.get(j)
+                strings dep = try json.object(try deps.get(j+1))
+                string rel = try manifest.text(dep, "builder", "")
+                if (rel != "") {
+                    if (!manifest.identifier(alias) || rel.contains("..") || rel.starts_with("/") || rel.contains(":") || rel.contains("\\")) {
+                        return error("invalid builder dependency: " + alias)
+                    }
+                    try env.set("ION_DEP_" + alias, path.join(root, rel))
+                }
+                j += 2
+            }
+            return ok(try run_script("builder", file, raw, 2, pkg))
+        }
+        if (builder != "") { return ok(try run_script("builder", try json_text.decode(builder), raw, 2, "")) }
     }
     if (mode == "init" && raw.len() > 2 && (try raw.get(2)).contains("/")) {
         strings script = try init_project.github(raw)
         if (script.len() == 0) { return ok(0) }
-        return ok(try run_script("init", try script.get(0), script, 1))
+        return ok(try run_script("init", try script.get(0), script, 2, try script.get(1)))
     }
     if (raw.len() == 3) {
         string option = try raw.get(2)

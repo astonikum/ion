@@ -1,6 +1,6 @@
 
-public string id(string prefix, u64 index) {
-    mut u64 n = index
+public string id(string prefix, ulong index) {
+    mut ulong n = index
     mut string id = prefix
     while (n > 0) {
         if (n % 2 == 0) { id = id + "a" } else { id = id + "b" }
@@ -10,7 +10,7 @@ public string id(string prefix, u64 index) {
 }
 
 public result<bool> contains(strings names, string name) {
-    mut u64 i = 0
+    mut ulong i = 0
     while (i < names.len()) {
         string entry = try names.get(i)
         if (entry == name) { return ok(true) }

@@ -8,12 +8,13 @@ public export manifest
 public export projects
 public export build_options
 public export build_task
+public export git_package
 public export init_project
 public export task_cache
 public export tasks
 export driver
 
-i32 main() {
+int main() {
     switch(driver.run_cli()) {
         case ok(code): return code
         case error(err): io.write_error(err.message + "\n")

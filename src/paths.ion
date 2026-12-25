@@ -1,17 +1,17 @@
 import std.process
 
 public result<string> directory(string path) {
-    mut u64 i = path.byte_len()
+    mut ulong i = path.byte_len()
     while (i > 0) {
         i--
-        i32 c = path.byte_at(i)
+        int c = path.byte_at(i)
         if (c == 47 || (process.windows() && c == 92)) { return ok(try path.slice(0, i + 1)) }
     }
     return ok("")
 }
 
 public string join(string dir, string path) {
-    i32 first = path.byte_at(0)
+    int first = path.byte_at(0)
     if (first == 47 || (process.windows() && (first == 92 || path.byte_at(1) == 58))) { return path }
     return dir + path
 }

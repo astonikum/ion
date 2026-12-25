@@ -3,14 +3,14 @@ public result<strings> parse(strings raw, string mode, strings flags) {
     strings args = strings()
     args.push(try raw.get(0))
     args.push(mode)
-    mut u64 i = 2
+    mut ulong i = 2
     mut bool program_args = false
     while (i < raw.len()) {
         string arg = try raw.get(i)
         i++
         if (arg == "--") { program_args = true }
         mut string key = arg
-        mut u64 equals = 0
+        mut ulong equals = 0
         while (equals < arg.byte_len() && arg.byte_at(equals) != 61) { equals++ }
         if (equals < arg.byte_len()) { key = try arg.slice(0, equals) }
         if (program_args || (key != "--profile" && key != "--target")) { args.push(arg); continue }
@@ -24,7 +24,7 @@ public result<strings> parse(strings raw, string mode, strings flags) {
         }
         if (value == "" || value.byte_at(0) == 45) { return error("expected value for " + key) }
         if (key == "--target") {
-            mut u64 split = 0
+            mut ulong split = 0
             while (split < value.byte_len() && value.byte_at(split) != 45) { split++ }
             string arch = try value.slice(0, split)
             if (!arch.contains("64") && arch != "s390x") { return error("target must be 64-bit: " + value) }
@@ -38,7 +38,7 @@ public result<strings> parse(strings raw, string mode, strings flags) {
 }
 
 public result<string> target(strings flags) {
-    mut u64 i = flags.len()
+    mut ulong i = flags.len()
     while (i > 0) {
         i--
         string flag = try flags.get(i)
