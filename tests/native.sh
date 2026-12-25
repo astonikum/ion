@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+(
+    mkdir "$2/builder"
+    cd "$2/builder"
+    echo '{"builder":["bash","check.sh","fixed argument"]}' > ion.json
+    echo '[[ $1 == "fixed argument" && $2 == "--port" && $3 == "a b" ]] || exit 1' > check.sh
+    echo 'exit 23' >> check.sh
+    status=0
+    "$1" builder -- --port "a b" || status=$?
+    [[ $status == 23 ]]
+    echo '{"builder":[]}' > ion.json
+    if "$1" builder 2>/dev/null; then exit 1; fi
+)
+
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
 compiler=$1
 work=$2

@@ -7,6 +7,8 @@ import projects
 import build_task
 import init_project
 import tasks
+import json
+import json_text
 
 void help() {
     io.println("Usage: ion [task] --args")
@@ -17,10 +19,31 @@ void help() {
     io.println("  execute [SOURCE [OUTPUT]] [-- PROGRAM_ARGS ...]")
     io.println("  clean                              Remove the project cache")
     io.println("  tokens SOURCE")
+    io.println("  builder [-- ARGS ...]              Run the builder from ion.json")
     io.println("  compile SOURCE                     Write LLVM IR to stdout")
     io.println("  llvm SOURCE OUTPUT                 Write LLVM IR to a file")
     io.println("  bootstrap SOURCE OUTPUT [SDK [CC ...]]")
     io.println("  TASK [-- PROGRAM_ARGS ...]          Run a task from ion.json")
+}
+
+result<i32> run_builder(strings args) {
+    if (args.len() > 2 && try args.get(2) != "--") { return error("expected builder -- ARGS") }
+    strings fields = try json.object(try fs.read_text("ion.json"))
+    string raw = try json.field(fields, "builder")
+    if (raw == "") { return error("missing builder in ion.json") }
+    strings items = try json.items(raw)
+    strings cmd = strings()
+    mut u64 i = 0
+    while (i < items.len()) {
+        string arg = try json_text.decode(try items.get(i))
+        if (arg.contains("\u0000")) { return error("invalid builder argument") }
+        cmd.push(arg)
+        i++
+    }
+    if (cmd.len() == 0 || try cmd.get(0) == "") { return error("expected builder command") }
+    i = 3
+    while (i < args.len()) { cmd.push(try args.get(i)); i++ }
+    return ok(try process.run(cmd))
 }
 
 public result<i32> run_cli() {
@@ -32,6 +55,7 @@ public result<i32> run_cli() {
         string option = try raw.get(2)
         if (option == "--help" || option == "-h") { help(); return ok(0) }
     }
+    if (mode == "builder") { return ok(try run_builder(raw)) }
     strings flags = strings()
     strings args = try build_options.parse(raw, mode, flags)
     if (mode == "init") { return ok(try init_project.run(args)) }
